@@ -31,12 +31,20 @@ Deliverables: a table comparing 16 trained models on the test set, a detailed an
 | Software | Python 3.10 with PyTorch 2.6, NumPy 1.26, pandas 2.2, scikit-learn 1.4 and matplotlib 3.10. Nothing else is needed for training. |
 | Beacon MAC address | Stored in `MAC_address.txt` |
 
-**Findings of Step 0 on the first recording** (to revisit with the next one):
+**Findings on the first recording:**
 
-- With the 0.3 s gap rule of Step 2, packet loss leaves almost no windows for `shaken` and `throwing` at WS ≥ 15. Even with a 2 s rule, `throwing` gets no test windows at WS = 60. The gap rule is still open; the best fix is a recording with less packet loss (beacon closer to the Ubertooth).
+- With a 0.3 s gap rule, packet loss leaves almost no windows for `shaken` and `throwing` at WS ≥ 15. **Decision:** the limit is now 1.0 s (Step 2). Even so, `throwing` only has windows at WS = 5 and 15; the real fix is to record `shaken` and `throwing` again with the beacon closer to the Ubertooth.
 - `static` was recorded on several faces, one after another, so training, validation and test contain different faces. Validation happened to contain no flat `static` windows, so its scores were misleadingly high.
 - `static` lying flat was classified as `tapped`, even in the training data: with so few samples per second, most taps are not captured and a tapped window looks like a still, flat beacon. **Decision:** `tapped` is removed and replaced by `rotating`. Its rows in the first recording are dropped when loading (`DROP_LABELS` in `src/config.py`).
-- `walking` and `rotating` will come with the next recording.
+- `walking` and `rotating` came with the second recording.
+
+**Findings on the second recording and the first full training** (all 16 models):
+
+- The second recording (`walking`, `rotating`, recorded as `rolling`) loses far fewer packets: a gap over 0.3 s in 10–21 % of steps, against 26 % for `shaken` and 50 % for `throwing` in the first one.
+- With only the 48 axis swaps/flips, `static` resting tilted was always called `walking`. **Decision:** random 3D rotations added (Step 3). `static` recall on the test set went from about 50 % to 90–100 %. `rotating` is recognized almost perfectly (recall 0.92–1.00).
+- `walking` is the weakest class (recall 0.3–0.7), mostly mistaken for `shaken`. The walking got more intense towards the end of the recording (the variation of the acceleration grows from about 0.12 g in the training part to 0.21 g in the test part), so the test windows look more like shaking.
+- **dt and packet loss.** Models trained with dt (Step 2) use it as a shortcut. If dt is replaced by a constant in the test set, recall falls from about 0.6 to 0.1–0.3 for `shaken` and `walking`, and for `throwing` at WS = 5 from 0.56 to 0. Trained without dt (`FEATURES = ["x", "y", "z"]` in `src/config.py`), the 16 models score the same on average (test macro F1 0.64 without dt, 0.63 with it), so dt adds no accuracy. Open decision: keep dt or not.
+- Validation and test scores still disagree (e.g. the model chosen on validation is one of the weakest on test), because the three sets cover different minutes of each activity and the activities change over time. More recordings (several sessions per activity) would make the choice of the best model more reliable.
 
 ## 3. Pipeline overview
 
