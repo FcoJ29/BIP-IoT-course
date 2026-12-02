@@ -30,8 +30,9 @@ SESSION_COL = "session"
 # so "Static " also matches "static". The order fixes the class numbers 0..4.
 LABELS = ["static", "shaken", "walking", "throwing", "rotating"]
 
-# Labels recorded under an older name. The first recordings call throwing 'jumping'.
-LABEL_ALIASES = {"jumping": "throwing"}
+# Labels recorded under another name: the first recording calls throwing 'jumping',
+# the second calls rotating 'rolling'.
+LABEL_ALIASES = {"jumping": "throwing", "rolling": "rotating"}
 
 # Labels that exist in older recordings but are no longer used; their rows are dropped.
 # 'tapped' was removed: at our sampling rate most taps are not captured, so it looked like 'static'.

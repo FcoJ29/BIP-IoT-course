@@ -1,6 +1,6 @@
 """Build the training dataset from the raw sniffer log, keeping only valid packets.
 
-    python src/parse_raw.py                      # data/raw_all.txt(.gz) + data/labels.csv -> data/dataset_clean.csv
+    python src/parse_raw.py          # all recordings in RECORDINGS -> data/dataset_clean.csv
 
 Why a second parser (the team's data/parse.py also exists):
   1. CRC check. Radio packets are sometimes corrupted in the air. Every BLE packet
@@ -16,8 +16,9 @@ Byte map (from data/parse.py, Step 4 of the Team Guide), in the KSensor service 
 after the 0xFEAA UUID: [0] frame type 0x21, [3:5] battery mV, [5:7] temperature
 (1/256 °C), [7:9] X, [9:11] Y, [11:13] Z — signed 16-bit, big-endian, in mg.
 
-Labels are taken from data/labels.csv (action, start, end in Unix seconds) and kept
-as recorded; renaming (e.g. jumping -> throwing) happens in src/config.py.
+Labels are taken from a labels file per recording (action, start, end in Unix
+seconds) and kept as recorded; renaming (e.g. jumping -> throwing) happens in
+src/config.py. Each recording becomes one 'session' in the output.
 """
 import argparse
 import csv
@@ -102,39 +103,52 @@ def precise_times(cum: np.ndarray, systime: np.ndarray) -> np.ndarray:
     return systime[0] + np.concatenate([[0.0], np.cumsum(step)])
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Raw sniffer log -> clean dataset CSV")
-    ap.add_argument("--raw", default=None, help="raw log (.txt or .txt.gz); default data/raw_all.txt[.gz]")
-    ap.add_argument("--labels", default=str(DATA_DIR / "labels.csv"))
-    ap.add_argument("--mac-file", default=str(C.ROOT / "MAC_address.txt"))
-    ap.add_argument("--out", default=str(C.DATA_PATH))
-    args = ap.parse_args()
+# Recordings: (raw log, labels file). Each one becomes its own 'session' in the dataset.
+# The raw log may be given as .txt or .txt.gz; the uncompressed file is used if present.
+RECORDINGS = [
+    ("raw_all.txt", "labels.csv"),                       # first recording (static, shaken, tapped, throwing)
+    ("newdatarolling_raw.txt", "labels_walk_roll.csv"),  # second recording (walking, rolling)
+]
 
-    raw = Path(args.raw) if args.raw else next(
-        (p for p in (DATA_DIR / "raw_all.txt", DATA_DIR / "raw_all.txt.gz") if p.exists()), None)
-    if raw is None or not raw.exists():
-        sys.exit("Raw log not found (data/raw_all.txt or data/raw_all.txt.gz).")
-    mac = Path(args.mac_file).read_text().strip().lower()
-    print(f"[parse] reading {raw} for beacon {mac} ...")
 
+def find_raw(name: str) -> Path:
+    for p in (DATA_DIR / name, DATA_DIR / (name + ".gz")):
+        if p.exists():
+            return p
+    sys.exit(f"Raw log not found: data/{name}[.gz]")
+
+
+def parse_recording(raw: Path, labels_path: Path, mac: str) -> pd.DataFrame:
+    print(f"\n[parse] reading {raw.name} for beacon {mac} ...")
     df = pd.DataFrame(read_packets(raw, mac))
     if df.empty:
-        sys.exit("No KSensor packets from this beacon in the log.")
+        sys.exit(f"No KSensor packets from this beacon in {raw}.")
     df["time"] = precise_times(df.cum.to_numpy(), df.systime.to_numpy())
     print(f"[parse] beacon packets: {len(df)}, bad CRC (dropped): {(~df.crc_ok).sum()} "
           f"({(~df.crc_ok).mean() * 100:.1f} %)")
-    df = df[df.crc_ok]
+    df = df[df.crc_ok].copy()
 
-    labels = list(csv.reader(open(args.labels)))
     df["label"] = None
-    for action, start, end in labels:
+    for action, start, end in csv.reader(open(labels_path)):
         df.loc[(df.systime >= int(start)) & (df.systime <= int(end)), "label"] = action.strip()
     df = df.dropna(subset=["label"])
+    df["session"] = raw.name.split(".")[0]
+    print(f"[parse] labelled packets: " + ", ".join(f"{k} {v}" for k, v in df.groupby("label", sort=False).size().items()))
+    return df
 
-    out = df[["time", "systime", "x", "y", "z", "label", "rssi", "battery_mv", "temp_c"]]
+
+def main():
+    ap = argparse.ArgumentParser(description="Raw sniffer logs -> one clean dataset CSV")
+    ap.add_argument("--mac-file", default=str(C.ROOT / "MAC_address.txt"))
+    ap.add_argument("--out", default=str(C.DATA_PATH))
+    args = ap.parse_args()
+    mac = Path(args.mac_file).read_text().strip().lower()
+
+    parts = [parse_recording(find_raw(raw), DATA_DIR / labels, mac) for raw, labels in RECORDINGS]
+    out = pd.concat(parts)[["time", "systime", "x", "y", "z", "label", "session", "rssi", "battery_mv", "temp_c"]]
     out.to_csv(args.out, index=False, float_format="%.3f")
-    print(f"[parse] wrote {len(out)} labelled packets to {args.out}")
-    print(out.groupby("label", sort=False).size().to_string())
+    print(f"\n[parse] wrote {len(out)} labelled packets to {args.out}")
+    print(out.groupby(["session", "label"], sort=False).size().to_string())
 
 
 if __name__ == "__main__":
