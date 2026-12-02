@@ -28,14 +28,14 @@ from pathlib import Path
 import numpy as np
 
 # =============================================================================
-# KSensor BYTE MAP — fill in from the table of Step 4 of the Team Guide.
+# KSensor BYTE MAP — from the table of Step 4 of the Team Guide (same as data/parse.py).
 # Offsets count bytes in the service data (after the 0xFEAA UUID), where byte 0
 # is the frame type 0x21 — the same convention as the Team Guide's parser.
 # =============================================================================
 FRAME_TYPE = 0x21
-OFFSET_X = None      # e.g. 5
-OFFSET_Y = None      # e.g. 7
-OFFSET_Z = None      # e.g. 9
+OFFSET_X = 7
+OFFSET_Y = 9
+OFFSET_Z = 11
 BYTE_ORDER = "big"   # "big" or "little"
 # =============================================================================
 
@@ -125,7 +125,8 @@ def decode(service_data: str):
 
 
 def tshark_source(pipe, mac, buffer: SampleBuffer):
-    flt = f"btle.advertising_address == {mac} && btcommon.eir_ad.entry.uuid_16 == 0xfeaa"
+    # Packets corrupted in the air (bad CRC) are dropped, as in src/parse_raw.py
+    flt = f"btle.advertising_address == {mac} && btcommon.eir_ad.entry.uuid_16 == 0xfeaa && !btle.crc.incorrect"
     cmd = ["tshark", "-l", "-i", pipe, "-Y", flt, "-T", "fields", "-E", "separator=/t",
            "-e", "frame.time_epoch", "-e", "btcommon.eir_ad.entry.service_data"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)

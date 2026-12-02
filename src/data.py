@@ -60,7 +60,7 @@ def load_dataset(path) -> pd.DataFrame:
         "x": raw[C.AXIS_COLS[0]].astype(np.float64),
         "y": raw[C.AXIS_COLS[1]].astype(np.float64),
         "z": raw[C.AXIS_COLS[2]].astype(np.float64),
-        "label": raw[C.LABEL_COL].astype(str).str.strip().str.lower(),
+        "label": raw[C.LABEL_COL].astype(str).str.strip().str.lower().replace(C.LABEL_ALIASES),
     })
     if C.SESSION_COL in raw.columns:
         df["session"] = raw[C.SESSION_COL].astype(str).str.strip()
@@ -177,6 +177,13 @@ def make_windows(df: pd.DataFrame, ws: int) -> dict:
     return out
 
 
+def macro_f1(y_true, y_pred) -> float:
+    """Average F1 over the classes that appear in y_true. A class with no windows in
+    this set (e.g. not recorded yet) is left out instead of counting as an F1 of 0."""
+    from sklearn.metrics import f1_score
+    return f1_score(y_true, y_pred, average="macro", labels=np.unique(y_true), zero_division=0)
+
+
 def window_counts(windows: dict) -> pd.DataFrame:
     """Table: rows = class, columns = split, values = number of windows."""
     tab = {split: np.bincount(w["y"], minlength=len(C.LABELS)) for split, w in windows.items()}
@@ -192,10 +199,13 @@ def _plot_recordings(df, seg, out_dir):
     for session, d in df.groupby("session"):
         fig, ax = plt.subplots(figsize=(16, 4.5))
         t0 = d.t.min()
+        # No line across pauses longer than 2 s (between activities, or lost packets)
+        brk = np.flatnonzero(np.diff(d.t.to_numpy()) > 2.0) + 1
+        tt = np.insert((d.t - t0).to_numpy(), brk, np.nan)
         for i, c in enumerate("xyz"):
-            ax.plot(d.t - t0, d[c], lw=0.8, color=AXIS_COLORS[i], label=c.upper())
+            ax.plot(tt, np.insert(d[c].to_numpy(), brk, np.nan), lw=0.8, color=AXIS_COLORS[i], label=c.upper())
         # Background: trimmed (gray), validation (light blue), test (light orange)
-        run = (d.split != d.split.shift()).cumsum()
+        run = ((d.split != d.split.shift()) | (d.segment != d.segment.shift())).cumsum()
         for _, r in d.groupby(run):
             col = shade[r.split.iloc[0]]
             if col:

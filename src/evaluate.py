@@ -23,12 +23,12 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import torch  # noqa: E402
 from sklearn.metrics import (accuracy_score, classification_report, confusion_matrix,  # noqa: E402
-                             f1_score, precision_recall_fscore_support)
+                             precision_recall_fscore_support)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as C  # noqa: E402
 from augment import all_48  # noqa: E402
-from data import AXIS_COLORS, make_windows, prepare  # noqa: E402
+from data import AXIS_COLORS, macro_f1, make_windows, prepare  # noqa: E402
 from models import build_model  # noqa: E402
 
 SERIES = ["#257de0", "#f47230"]   # categorical slots 1-2
@@ -213,7 +213,7 @@ def best_report(ckpt, test, proba, out_dir):
         "",
         f"TEST SET ({len(y)} windows, never used for any decision)",
         f"  accuracy  {accuracy_score(y, pred):.3f}",
-        f"  macro F1  {f1_score(y, pred, average='macro', labels=range(len(C.LABELS)), zero_division=0):.3f}",
+        f"  macro F1  {macro_f1(y, pred):.3f}  (over the classes present in the test set)",
         f"  misclassified windows: {n_wrong}",
         "",
         report,
@@ -261,14 +261,14 @@ def main():
         row = {"name": ck["name"], "arch": ck["arch"], "hidden": ck["hidden"], "ws": ck["ws"],
                "val_macro_f1": ck["val_macro_f1"],
                "test_accuracy": accuracy_score(test["y"], pred),
-               "test_macro_f1": f1_score(test["y"], pred, average="macro", labels=range(len(C.LABELS)),
-                                         zero_division=0)}
+               "test_macro_f1": macro_f1(test["y"], pred)}
         for i, lab in enumerate(C.LABELS):
             row[f"precision_{lab}"] = prec[i]
             row[f"recall_{lab}"] = rec[i]
         row.update({"n_params": ck["n_params"], "ms_per_window": time_per_window_ms(model, ck["ws"]),
                     "best_epoch": ck["best_epoch"], "stopped_epoch": ck["stopped_epoch"],
-                    "n_test_windows": len(test["y"])})
+                    "n_test_windows": len(test["y"]),
+                    "test_classes": " ".join(C.LABELS[i] for i in np.unique(test["y"]))})
         rows.append(row)
 
     summary = pd.DataFrame(rows)

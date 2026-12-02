@@ -25,18 +25,22 @@ Deliverables: a table comparing 16 trained models on the test set, a detailed an
 
 | Item | Status |
 |---|---|
-| Dataset | One CSV file, to be copied into this folder. Expected columns: `time, x, y, z, label` (plus `session` if available). |
-| Sampling period | 100 ms (10 samples per second) |
+| Dataset | First recording in `data/` (not final: `walking` is missing). `src/parse_raw.py` turns the raw sniffer log + `labels.csv` into `data/dataset_clean.csv` with columns `time, x, y, z, label`, keeping only packets with a valid checksum (CRC). One recording, no `session` column; about 10 minutes per activity, with pauses between activities. `throwing` is recorded as `jumping` and renamed when loading. |
+| Sampling period | 100 ms (10 samples per second) sent by the beacon, but many packets are lost, and how many depends on the activity: about 6 of every 10 arrive for `static`, 3 for `shaken`, 4–5 for `tapped`, fewer than 2 for `throwing`. |
 | Recording | The beacon is moved **by hand** from one activity to the next, so the seconds around each change of label are not clean data (see Step 1). |
 | Software | Python 3.10 with PyTorch 2.6, NumPy 1.26, pandas 2.2, scikit-learn 1.4 and matplotlib 3.10. Nothing else is needed for training. |
 | Beacon MAC address | Stored in `MAC_address.txt` |
 
-**To confirm when the CSV arrives** (Step 0 below): the exact column names, the exact spelling of the five labels, the order in which the activities were recorded, and whether there is a `session` column.
+**Findings of Step 0 on the first recording** (to revisit with the next one):
+
+- With the 0.3 s gap rule of Step 2, packet loss leaves almost no windows for `shaken` and `throwing` at WS ≥ 15. Even with a 2 s rule, `throwing` gets no test windows at WS = 60. The gap rule is still open; the best fix is a recording with less packet loss (beacon closer to the Ubertooth).
+- `static` was recorded on several faces, one after another, so training, validation and test contain different faces. Validation happened to contain no flat `static` windows, so its scores were misleadingly high.
+- `static` lying flat is classified as `tapped`, even in the training data: with so few samples per second, most taps are not captured and a tapped window looks like a still, flat beacon (the risk foreseen in Step 6).
 
 ## 3. Pipeline overview
 
 ```
-dataset.csv
+raw log + labels.csv ──► parse_raw.py (valid packets only) ──► dataset_clean.csv
     │
     ▼
 [0] Inspect ──► [1] Trim transitions, split 60/20/20 per label ──► [2] Cut into windows (WS = 5, 15, 30, 60)
@@ -211,8 +215,10 @@ ubertooth-btle ──► pipe ──► tshark (filter by MAC) ──► Python:
 ## 5. Files to be created
 
 ```
-dataset.csv                  (provided by the team)
+data/                        raw recording (compressed), labels.csv, the team's scripts,
+                             and dataset_clean.csv
 src/
+  parse_raw.py               raw log -> dataset_clean.csv (CRC check, precise time)
   config.py                  all settings in one place (WS values, sizes, paths, seed)
   data.py                    load CSV, trim transitions, split 60/20/20, build windows
                              (run on its own, it does the Step 0 inspection)
@@ -229,8 +235,9 @@ results/                     created by the scripts: models, tables, figures
 
 ## 6. Checklist
 
-- [ ] Dataset CSV copied into this folder
-- [ ] Step 0 — data inspected, column and label names confirmed
+- [x] First recording in `data/` (walking missing)
+- [ ] Final recording, including `walking`
+- [x] Step 0 — data inspected, column and label names confirmed (first recording)
 - [ ] Step 1–3 — trimming, split, windows and augmentation implemented and checked (class counts per set printed)
 - [ ] Step 4 — 16 models trained
 - [ ] Step 5 — summary table and comparison chart

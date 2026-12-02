@@ -6,12 +6,12 @@ Mini-project 3 of the BIP IoT course. A Blue Charm BC021 beacon broadcasts its a
 
 This repository covers the machine-learning part: from the dataset CSV to trained models, test results and (optionally) a live demo. How the data is captured and decoded is described in the Team Guide PDF in this folder.
 
-> **Status:** the scripts follow `PLAN.md` (which also explains the reason behind every decision). They have been tested end to end on synthetic data only; the real results will come once the dataset CSV is in this folder.
+> **Status:** the scripts follow `PLAN.md` (which also explains the reason behind every decision). They run on the first recording in `data/`, which is not final: `walking` is missing and many packets were lost (see `PLAN.md`, section 2).
 
 ## The workflow in one picture
 
 ```
-dataset.csv ─► trim transitions ─► split 60/20/20 ─► windows ─► augmentation ─► train 16 models ─► test ─► best model report ─► (optional) live demo
+raw sniffer log ─► dataset (valid packets only) ─► trim transitions ─► split 60/20/20 ─► windows ─► augmentation ─► train 16 models ─► test ─► best model report ─► (optional) live demo
 ```
 
 ## The ideas you need, in plain words
@@ -102,7 +102,16 @@ Early stopping watches the validation error after every epoch. When it has not i
   | scikit-learn | 1.4 |
   | matplotlib | 3.10 |
 
-- The dataset as a single CSV file in this folder, with columns `time, x, y, z, label` (x, y, z in mg).
+- The recording in `data/`: the raw sniffer log `raw_all.txt.gz` (as written by `ubertooth-btle`, compressed) and `labels.csv` (activity, start, end in Unix seconds), written during the recording by `data/label.py`.
+
+### From the raw log to the dataset
+
+`python src/parse_raw.py` reads the raw log and `labels.csv` and writes `data/dataset_clean.csv` (columns `time, x, y, z, label`, plus RSSI, battery and temperature). It is already in the repository; run it again only after a new recording. Compared with the team's `data/parse.py` it does two more things:
+
+- **Drops corrupted packets.** Radio packets are sometimes damaged in the air. Every BLE packet ends with a checksum (CRC); packets whose checksum is wrong are thrown away. In the first recording this removed 4.5 % of the packets, including impossible readings such as 32 767 mg.
+- **Gives each packet a precise time.** `systime` in the log only counts whole seconds; the script adds up the `delta_t` of each packet (time since the previous one, in ms) to get times to the millisecond.
+
+The first recording calls throwing `jumping`; `src/config.py` renames it when loading (`LABEL_ALIASES`).
 
 ## How to run it
 
@@ -111,16 +120,16 @@ All commands are run from this folder.
 ```bash
 # 0. Inspect the dataset: samples per label, segments, lost packets, trimming,
 #    windows per set, plots in results/inspection/
-python src/data.py --data dataset.csv
+python src/data.py
 
 # 1. Train the 16 models (4 window sizes × MLP/GRU × 32/64 nodes)
-python src/train.py --data dataset.csv
+python src/train.py
 
 # 2. Test all of them and build the report for the best one
-python src/evaluate.py --data dataset.csv
+python src/evaluate.py
 ```
 
-`--data` can be left out when the file is called `dataset.csv`. All settings (labels, trim length, window sizes, training settings) are in `src/config.py`. To train only some models, e.g. `python src/train.py --ws 15 --arch gru --hidden 64`. Training uses the GPU if there is one, otherwise the CPU.
+`--data <file>` selects another dataset CSV (default `data/dataset_clean.csv`). All settings (labels, trim length, window sizes, training settings) are in `src/config.py`. To train only some models, e.g. `python src/train.py --ws 15 --arch gru --hidden 64`. Training uses the GPU if there is one, otherwise the CPU.
 
 ### What you get
 
@@ -164,7 +173,7 @@ The script does **not** classify at every packet. It classifies once, and when i
 In the training environment, export the best model:
 
 ```bash
-python src/export_weights.py --data dataset.csv   # creates realtime/model.npz and checks it against PyTorch
+python src/export_weights.py   # creates realtime/model.npz and checks it against PyTorch
 ```
 
 On the laptop (copy the `realtime/` folder and `MAC_address.txt` to it):
@@ -178,7 +187,7 @@ pip install -r realtime/requirements.txt     # NumPy only
 
 The only Python package needed is NumPy. The network is small, so its calculations are written directly as matrix operations and PyTorch is not required on the laptop.
 
-Before the first run, fill in the byte positions of X, Y and Z at the top of `realtime/realtime_inference.py` (the table from Step 4 of the Team Guide).
+The byte positions of X, Y and Z (Step 4 of the Team Guide) are set at the top of `realtime/realtime_inference.py`. Packets with a wrong checksum are ignored.
 
 ### Running
 
@@ -195,7 +204,7 @@ python realtime/realtime_inference.py --pipe /tmp/pipe --mac-file MAC_address.tx
 Without the Ubertooth, you can test the script by replaying a recorded CSV (here 5× faster than real time); the recorded label is printed next to each prediction:
 
 ```bash
-python realtime/realtime_inference.py --replay dataset.csv --speed 5
+python realtime/realtime_inference.py --replay data/dataset_clean.csv --speed 5
 ```
 
 Example output:
@@ -212,7 +221,7 @@ Example output:
 PLAN.md                 work plan and the reasons for each decision
 README.md               this file
 MAC_address.txt         MAC address of our beacon
-dataset.csv             the dataset (to be added)
+data/                   raw recording, labels, team scripts, and dataset_clean.csv
 src/                    training and evaluation scripts
 realtime/               live inference script and its requirements
 results/                generated tables, figures and models
@@ -225,5 +234,7 @@ results/                generated tables, figures and models
 | Label not recognized | Label spelled differently in the CSV | Check the label names in `src/config.py` |
 | Accuracy near 100 % | Windows shared between sets | Check the split is done before windowing |
 | `tapped` confused with everything | Taps fall between samples | Try the larger window sizes; discuss it in the report |
+| A class has 0 windows in a set | Too many lost packets in that part of the recording | Check `results/inspection/`; record again closer to the Ubertooth |
+| Validation score much higher than test | Validation and test contain different situations (e.g. different beacon faces) | Look at which windows fail in `results/best/misclassified.png` |
 | Live script prints nothing | Wrong MAC, or beacon not advertising | Check the filter in Wireshark first (Step 3 of the Team Guide) |
 | Live values look wrong (no ~1000 mg when still) | Wrong byte positions or byte order | Redo the gravity test from Step 4 of the Team Guide |

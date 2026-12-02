@@ -16,12 +16,11 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn.functional as F
-from sklearn.metrics import f1_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as C  # noqa: E402
 from augment import OnTheFlyAugmenter  # noqa: E402
-from data import make_windows, prepare, window_counts  # noqa: E402
+from data import macro_f1, make_windows, prepare, window_counts  # noqa: E402
 from models import build_model, count_parameters, get_device  # noqa: E402
 
 
@@ -41,7 +40,7 @@ def evaluate_loss_f1(model, X, y, batch=4096):
         losses.append(F.cross_entropy(out, y[i:i + batch], reduction="sum").item())
         preds.append(out.argmax(1).cpu())
     pred = torch.cat(preds).numpy()
-    f1 = f1_score(y.cpu().numpy(), pred, average="macro", labels=range(len(C.LABELS)), zero_division=0)
+    f1 = macro_f1(y.cpu().numpy(), pred)
     return sum(losses) / len(y), f1
 
 
@@ -126,7 +125,13 @@ def main():
     for ws in args.ws:
         w = make_windows(df, ws)
         print(f"\n=== Window size {ws} ({ws * C.SAMPLE_PERIOD_S:.1f} s) — windows per set ===")
-        print(window_counts(w))
+        counts = window_counts(w)
+        print(counts)
+        for split in C.SPLITS:
+            missing = counts.index[counts[split] == 0].tolist()
+            if missing:
+                print(f"  WARNING: no {split} windows for {missing}; scores for WS={ws} are not comparable "
+                      f"with window sizes that include them")
         if min(len(w[s]["y"]) for s in C.SPLITS) == 0:
             print(f"  WARNING: a set has no windows for WS={ws}; skipping")
             continue

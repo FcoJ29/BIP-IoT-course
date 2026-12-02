@@ -8,7 +8,7 @@ from pathlib import Path
 # Paths
 # ----------------------------------------------------------------------------
 ROOT = Path(__file__).resolve().parent.parent
-DATA_PATH = ROOT / "dataset.csv"
+DATA_PATH = ROOT / "data" / "dataset_clean.csv"   # made by src/parse_raw.py
 RESULTS_DIR = ROOT / "results"
 MODELS_DIR = RESULTS_DIR / "models"
 BEST_DIR = RESULTS_DIR / "best"
@@ -29,6 +29,9 @@ SESSION_COL = "session"
 # The five classes. Labels in the CSV are compared in lower case without spaces,
 # so "Static " also matches "static". The order fixes the class numbers 0..4.
 LABELS = ["static", "shaken", "tapped", "walking", "throwing"]
+
+# Labels recorded under an older name. The first recordings call throwing 'jumping'.
+LABEL_ALIASES = {"jumping": "throwing"}
 
 SAMPLE_PERIOD_S = 0.1  # the beacon advertises every 100 ms
 
