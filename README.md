@@ -6,7 +6,7 @@ Mini-project 3 of the BIP IoT course. A Blue Charm BC021 beacon broadcasts its a
 
 This repository covers the machine-learning part: from the dataset CSV to trained models, test results and (optionally) a live demo. How the data is captured and decoded is described in the Team Guide PDF in this folder.
 
-> **Status:** the scripts follow `PLAN.md` (which also explains the reason behind every decision). They run on the first recording in `data/`, which is not final: `walking` is missing and many packets were lost (see `PLAN.md`, section 2).
+> **Status:** the scripts follow `PLAN.md` (which also explains the reason behind every decision). They run on the two recordings in `data/`. `throwing` and `shaken` lost many packets and will be recorded again (see `PLAN.md`, section 2).
 
 ## The workflow in one picture
 
@@ -35,7 +35,13 @@ Settings like this one, chosen by us and not learned by the network, are called 
 
 ### Lost packets
 
-The Ubertooth does not receive every packet: depending on the activity, 3 to 8 of every 10 are lost. We never invent the missing values. A window is WS packets that really arrived, so it can last longer than the table above says. Windows with a hole longer than 1 s are thrown away.
+The Ubertooth does not receive every packet: depending on the activity, 3 to 8 of every 10 are lost. The live demo will lose packets too, so the model has to cope with them.
+
+We put the readings on a fixed timeline with one place every 100 ms. Where a packet is missing, we write a fixed **fill value** (the median X, Y, Z of the training data, stored in `data/fill_value.json`) and add a **4th number** to every reading: 1 if it really arrived, 0 if it was filled. So the network always knows which values are real. A window therefore always lasts exactly the time in the table above.
+
+If no packet arrives for more than 3 s, that hole is not filled and no window crosses it.
+
+*Watch out:* in our recordings some activities lost many more packets than others, so the network can partly recognize them by how many packets are missing. That works on these recordings but not live, where losses depend on where the beacon is. Recording all activities in the same conditions fixes it.
 
 ### Trimming the transitions
 
@@ -48,7 +54,7 @@ The data of each activity is divided into three parts, in time order:
 | Set | Share | Used for | Analogy |
 |---|---|---|---|
 | Training | 60 % | The network learns from it | Exercises with solutions |
-| Validation | 20 % | Deciding when to stop training and which model is best | Mock exam |
+| Validation | 20 % | Deciding when to stop training and which model is best (seen in 8 random orientations, see below) | Mock exam |
 | Test | 20 % | Final score, used once at the end | Real exam |
 
 The test set must stay unseen until the end. If we made any decision by looking at it, the final score would no longer be honest.
@@ -63,13 +69,14 @@ Instead we **create them from the data we have**: we reorder the three axes (6 w
 
 - All five classes get these orientation changes: in every activity the beacon can be held in any position. (Without the random rotation, a still beacon resting tilted was mistaken for `walking`, because walking was the only activity recorded tilted.)
 - `static`, `shaken` and `rotating` can also be **played backwards** (last reading first): a still, shaken or rotated beacon looks the same in reverse. `walking` and `throwing` cannot: a step or a throw played backwards is not a real step or throw (for example, the sudden stop when the beacon is caught would come before it is thrown).
-- It is applied only to the training set. Validation and test contain only real recordings.
+- Only real readings are turned; filled readings keep the fill value.
+- It is applied to the training set, on the fly. The validation set is also checked in 8 fixed random orientations, so that the model chosen is not just the one that happens to suit the way the beacon was held while recording. The test set is used as recorded.
 
 ### The two types of model
 
 | | MLP (multi-layer perceptron) | GRU (gated recurrent unit) |
 |---|---|---|
-| How it reads a window | All values at once, as one long list of WS × 3 numbers | One reading after another, keeping a memory of what came before |
+| How it reads a window | All values at once, as one long list of WS × 4 numbers (X, Y, Z, real/filled) | One reading (4 numbers) after another, keeping a memory of what came before |
 | Strength | Simple and very fast | Designed for sequences; understands order in time |
 | Size options | 32 or 64 hidden nodes | 32 or 64 hidden nodes |
 
@@ -81,7 +88,7 @@ With 4 window sizes × 2 model types × 2 sizes we train **16 models** and compa
 
 Training repeats passes over the training set (**epochs**). At first the network improves on both training and validation data. After a while it keeps improving on the training data but gets worse on validation: it is memorizing instead of learning. This is **overfitting**.
 
-Early stopping watches the validation error after every epoch. When it has not improved for 15 epochs in a row, training stops and the network returns to its best version.
+Early stopping watches the validation error (on the rotated validation set) after every epoch. When it has not improved for 15 epochs in a row, training stops and the network returns to its best version.
 
 ### Metrics
 
@@ -150,14 +157,14 @@ python src/evaluate.py
 | `results/best/misclassified.png` | Examples of windows the model got wrong |
 | `results/best/robustness.csv` | Accuracy of the best model on the test set turned into the 48 axis orientations and 48 random rotations |
 
-The best model is the one with the highest **validation score**: the average over the five classes of log(F1 + 0.2), using each class's F1 on the **validation** set. The logarithm makes a class with F1 near 0 cost much more than a nearly perfect class gains, so the winner is the model that recognizes all five activities best, not the one that is perfect on a few. A class with no validation windows (for example `throwing` with a long window) counts as F1 = 0. Ties go to the smaller model. Its test results are then reported.
+The best model is the one with the highest **validation score**: the average over the five classes of log(F1 + 0.2), using each class's F1 on the **validation** set in its 8 random orientations. The logarithm makes a class with F1 near 0 cost much more than a nearly perfect class gains, so the winner is the model that recognizes all five activities best, not the one that is perfect on a few. A class with no validation windows (for example `throwing` with a long window) counts as F1 = 0. Ties go to the smaller model. Its test results are then reported.
 
 ### How to read the results
 
 - Look at the confusion matrix first. A strong diagonal means the model works. A large number off the diagonal tells you which two activities are being confused.
 - `throwing` (thrown in the air and caught, a little over half a second per throw) is expected to do badly with WS = 5: a 0.5 s window does not even hold one complete throw.
 - An accuracy of almost 100 % is a warning sign, not a success. Check that the three sets are really separate.
-- When two models score about the same, prefer the smaller and faster one.
+- When two models score about the same, prefer the smaller and faster one. Validation scores a few hundredths apart are a tie: compare the per-class F1 in `results/summary.csv`.
 
 ## Optional: real-time inference
 
@@ -167,7 +174,7 @@ A laptop with the Ubertooth can show the detected activity live. It uses its own
 
 1. `ubertooth-btle` sniffs BLE advertising packets and writes them to a pipe.
 2. `tshark` (the command-line version of Wireshark, installed with it) reads the pipe and keeps only the packets from our beacon, using the MAC address in `MAC_address.txt`.
-3. The Python script decodes X, Y, Z from each packet and keeps the most recent WS readings.
+3. The Python script decodes X, Y, Z from each packet and keeps the most recent WS readings on the same 100 ms timeline as in training: missing packets get the fill value and are marked as filled, and after more than 3 s without packets it starts again.
 4. The model classifies those readings and prints the result.
 
 The script does **not** classify at every packet. It classifies once, and when it has finished, it takes the newest readings and classifies again. On a slow laptop this simply means fewer predictions per second; packets never pile up.
@@ -211,12 +218,12 @@ Without the Ubertooth, you can test the script by replaying a recorded CSV (here
 python realtime/realtime_inference.py --replay data/dataset_clean.csv --speed 5
 ```
 
-Example output:
+Example output (`filled` = how many of the readings in the window were missing packets):
 
 ```
-12:03:41  shaken   (97 %)
-12:03:42  shaken   (97 %)
-12:03:44  static   (97 %)
+12:03:41  shaken   (97 %)  filled 31/60
+12:03:42  shaken   (97 %)  filled 30/60
+12:03:44  static   (97 %)  filled 12/60
 ```
 
 ## Repository layout
@@ -237,7 +244,8 @@ results/                generated tables, figures and models
 |---|---|---|
 | Label not recognized | Label spelled differently in the CSV | Check the label names in `src/config.py` |
 | Accuracy near 100 % | Windows shared between sets | Check the split is done before windowing |
-| A class has 0 windows in a set | Too many lost packets in that part of the recording | Check `results/inspection/`; record again closer to the Ubertooth |
+| A class has 0 windows in a set | Holes of more than 3 s in that part of the recording | Check `results/inspection/`; record again closer to the Ubertooth |
+| Live: many readings `filled` | Poor reception | Move the Ubertooth closer to the beacon; the model was trained on recordings with fewer losses for most activities |
 | Validation score much higher than test | Validation and test contain different situations (e.g. different beacon faces) | Look at which windows fail in `results/best/misclassified.png` |
 | Live script prints nothing | Wrong MAC, or beacon not advertising | Check the filter in Wireshark first (Step 3 of the Team Guide) |
 | Live values look wrong (no ~1000 mg when still) | Wrong byte positions or byte order | Redo the gravity test from Step 4 of the Team Guide |

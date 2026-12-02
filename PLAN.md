@@ -45,7 +45,16 @@ Deliverables: a table comparing 16 trained models on the test set, a detailed an
 - `walking` is the weakest class (recall 0.2–0.7), mostly mistaken for `shaken`. The walking got more intense towards the end of the recording (the variation of the acceleration grows from about 0.12 g in the training part to 0.21 g in the test part), so the test windows look more like shaking.
 - Validation and test scores often disagree (validation macro F1 0.53–0.83, test 0.52–0.72), because the three sets cover different minutes of each activity and the activities change over time. More recordings (several sessions per activity) would make the choice of the best model more reliable.
 - Choosing the best model by validation macro F1 picked an MLP with WS = 60 (test accuracy 0.93, macro F1 0.71) that looked good only because it was scored on easy classes: at WS = 60 there are no `throwing` windows at all and only 2 test `shaken` windows, and its test F1 was about 0 for both. **Decision:** the best model is now chosen with a score that rewards balance across all 5 classes and counts a missing class as a failure (Step 5).
-- With that rule the best model is the MLP with 32 nodes and WS = 5 (677 parameters): test accuracy 0.77, macro F1 0.67, F1 per class `static` 0.94, `shaken` 0.27, `walking` 0.60, `throwing` 0.64, `rotating` 0.88. It is the only kind of model that recognizes all five activities. `shaken` stays the hardest class with any rule, because test `walking` windows look like shaking. The results in `results/` are kept as a reference until `throwing` is recorded again.
+- With that rule the best model is the MLP with 32 nodes and WS = 5 (677 parameters): test accuracy 0.77, macro F1 0.67, F1 per class `static` 0.94, `shaken` 0.27, `walking` 0.60, `throwing` 0.64, `rotating` 0.88. It is the only kind of model that recognizes all five activities. `shaken` stays the hardest class with any rule, because test `walking` windows look like shaking. These were the results before lost packets were filled in (next findings).
+
+**Findings when filling in lost packets** (all 16 models retrained):
+
+- Even with the 1.0 s limit, `throwing` had no windows at WS = 30 and 60, and validation and test at WS = 30 would have needed a limit of about 1.3 s, WS = 60 about 2.1 s. Raising the limit alone would stretch a "6 s" `throwing` window over 30–40 s of real time. **Decision:** samples now sit on a fixed 100 ms grid; a lost packet is filled with a fixed value and a 4th input marks it as filled; holes up to 3.0 s are filled (Step 2). Every window size now has 600–1,200 `throwing` windows in validation and in test.
+- The share of filled samples depends on how each activity was recorded: about 84 % for `throwing` and 76 % for `shaken`, against 35–42 % for the others. A model that sees **only** the real/filled input (no X, Y, Z) already reaches a test F1 of 0.62–0.68 for `throwing`. Part of what the networks learn about `throwing` and `shaken` is therefore the reception quality, not the movement. Recording all activities in the same conditions (close to the Ubertooth) removes this.
+- A minimum share of real samples per window would limit that effect, but with the current recording it leaves almost no `throwing` windows at WS = 60: 87 in validation and 16 in test with at least 30 % real samples, none with 50 %.
+- Choosing by validation in the recorded orientation favoured a model that happened to suit that orientation: its test accuracy was 0.81 as recorded but 0.71 on average over random orientations. Validation and test come from consecutive minutes of the same recording, with the beacon held the same way, so both rewarded the same luck. **Decision:** the validation set is seen in 8 fixed random orientations, both for early stopping and for choosing the best model (Steps 4 and 5).
+- With both changes the best model is the GRU with 64 nodes and WS = 60: test accuracy 0.66, macro F1 0.66, F1 per class `static` 0.90, `shaken` 0.30, `walking` 0.13, `throwing` 0.95, `rotating` 1.00; mean accuracy 0.70 on rotated copies of the test set. The four WS = 60 models score within 0.03 of each other on validation, which is a tie. On test, the MLP with 64 nodes is clearly more balanced (F1 0.82 / 0.53 / 0.53 / 0.87 / 1.00).
+- `shaken` and `walking` are the weak pair: validation does not predict their test results (for the chosen model, `walking` F1 is 0.73 on validation and 0.13 on test), because both activities change over the recording and test is the last part. A second recording session of each activity, or validation and test taken from several places in the recording, would make the choice more reliable.
 
 ## 3. Pipeline overview
 
@@ -53,13 +62,13 @@ Deliverables: a table comparing 16 trained models on the test set, a detailed an
 raw log + labels.csv ──► parse_raw.py (valid packets only) ──► dataset_clean.csv
     │
     ▼
-[0] Inspect ──► [1] Trim transitions, split 60/20/20 per label ──► [2] Cut into windows (WS = 5, 15, 30, 60)
+[0] Inspect ──► [1] Trim transitions, split 60/20/20 per label ──► [2] 100 ms grid, fill lost packets, cut into windows (WS = 5, 15, 30, 60)
                                                         │
                                                         ▼
-                                  [3] Augment (training set only; 48 orientations, time reversal where valid)
+                                  [3] Augment (training set; 48 orientations + random rotation, time reversal where valid)
                                                         │
                                                         ▼
-                         [4] Train 16 models (MLP/GRU × 32/64 × 4 WS), early stopping
+                         [4] Train 16 models (MLP/GRU × 32/64 × 4 WS), early stopping on rotated validation
                                                         │
                                                         ▼
                          [5] Test all 16 ──► [6] Detailed report of the best one
@@ -117,20 +126,25 @@ Two rules:
 
 ### Step 2 — Cut into windows
 
-A model does not classify one sample; it classifies a **window** of `WS` consecutive **received** packets.
+A model does not classify one sample; it classifies a **window** of `WS` consecutive samples, one every 100 ms.
 
-| WS | Duration without lost packets | Input shape |
+| WS | Duration | Input shape |
 |---|---|---|
-| 5 | 0.5 s | 5 × 3 |
-| 15 | 1.5 s | 15 × 3 |
-| 30 | 3.0 s | 30 × 3 |
-| 60 | 6.0 s | 60 × 3 |
+| 5 | 0.5 s | 5 × 4 |
+| 15 | 1.5 s | 15 × 4 |
+| 30 | 3.0 s | 30 × 4 |
+| 60 | 6.0 s | 60 × 4 |
 
-**Lost packets are never filled in.** Every value the network sees was actually received. A window simply skips over the missing time, which makes it last longer than WS × 0.1 s: with the first two recordings, a WS = 15 window lasts about 2 s for `static` and `rotating`, 2.7–2.8 s for `walking` and `shaken`, and 4.2 s for `throwing` (median values). We considered filling the gaps by interpolation, but for `throwing`, where 8 of every 10 packets are lost, most values would be invented.
+**Lost packets are filled in, and marked as filled.** The packets are placed on a fixed grid of one sample every 100 ms: each packet goes `round(time since the previous packet / 0.1 s)` places after the previous one, so every lost packet leaves one empty place. Packet times fall on clean multiples of about 0.1 s, so this is unambiguous.
+
+- **Fill value:** an empty place gets one fixed value, the median X, Y, Z of the training packets (18.5, 141, 270.5 mg). It is computed once and stored in `data/fill_value.json`, and recomputed only when the dataset changes. It is not a real reading, and it does not need to be: the 4th input tells the network that it is not real.
+- **4th input:** next to X, Y, Z every sample carries a 1 (real packet) or a 0 (filled). The network can learn to ignore filled samples, or to use how many packets were lost.
+- **Why fill instead of skipping:** without filling, a window of WS received packets lasts longer the more packets are lost (a WS = 15 window lasted about 2 s for `static` but 4.2 s for `throwing`), and at WS = 30 and 60 `throwing` had no windows at all. With the grid, every window covers exactly WS × 0.1 s, and the live demo, which will lose packets too, sees windows built the same way.
+- **Why not interpolate:** for `throwing` most values would be invented curves that look real. A fixed value plus a "filled" mark is honest about what is missing.
 
 - Windows slide one sample at a time (stride 1), to get as many training examples as possible.
 - Values are divided by 1000 (mg → g) so they are around ±1, which neural networks handle better. The same constant is used for all three axes, which keeps the augmentation of Step 3 valid.
-- Windows that contain a long gap (no packet for more than **1.0 s**) are discarded. The plan started with 0.3 s, but that removed almost all `shaken` and `throwing` windows (section 2). With recordings that lose fewer packets, this limit can go back down.
+- Holes longer than **3.0 s** are not filled: no window touches them. Such holes are pauses or lost reception rather than normal packet loss. Every window also contains at least one real packet.
 
 ### Step 3 — Data augmentation (training set only)
 
@@ -141,7 +155,7 @@ A model does not classify one sample; it classifies a **window** of `WS` consecu
 - **Random 3D rotation:** turn the window by a random angle around a random axis. The 48 swaps and sign flips only give positions with gravity along one axis; the random rotation also covers tilted positions, like a beacon leaning against something or held at an angle.
 - **Reversing time:** play the window backwards (last sample first). A beacon shaken or rotated backwards is still shaken or rotated.
 
-The size of the acceleration is never changed, only its direction and the order of the samples. All five classes receive the orientation changes (one of the 48 swaps/flips, then a random rotation), because none of the activities depends on how the beacon is oriented. Time reversal is only used where the activity looks the same backwards:
+The size of the acceleration is never changed, only its direction and the order of the samples. Only real samples are turned; filled samples keep the fill value, exactly as in the live demo. All five classes receive the orientation changes (one of the 48 swaps/flips, then a random rotation), because none of the activities depends on how the beacon is oriented. Time reversal is only used where the activity looks the same backwards:
 
 | Class | Orientation (48 swaps/flips + random rotation) | Time reversal | Reason |
 |---|---|---|---|
@@ -155,7 +169,8 @@ Other decisions:
 
 | Decision | Why |
 |---|---|
-| Applied only to the **training** set | Validation and test must contain only real, recorded data. |
+| Applied to the **training** set | The network learns from every orientation. |
+| The validation set is also seen in **8 fixed random orientations** (no time reversal) | Early stopping and the choice of the best model would otherwise favour models that happen to suit the orientation the beacon had while recording. The orientations are fixed (seed), so every epoch and every model is judged on the same set. The test set is used as recorded. |
 | Applied **randomly, on the fly**: every time a window is shown to the network, it gets a new random orientation (and, where allowed, a random time direction) | Random rotations have infinitely many possibilities, so they cannot be stored. On-the-fly uses no extra memory, and the network sees a different version of each window in every epoch. |
 
 *Why the random rotation was added:* with only the 48 swaps/flips, a `static` beacon resting tilted (gravity shared between X and Y) was always classified as `walking`. All training `static` windows had gravity along one axis, while `walking` is always carried tilted, so the network had learned the shortcut "tilted ⇒ walking".
@@ -174,8 +189,8 @@ Every combination of:
 
 → 4 × 2 × 2 = **16 models**.
 
-- **MLP:** the window is flattened into one vector of WS × 3 numbers → hidden layer (32 or 64 nodes, ReLU) → output layer with 5 nodes (one per class). It sees all samples at once and has no built-in notion of time order.
-- **GRU:** a recurrent layer (32 or 64 nodes) reads the window sample by sample, keeping a memory → its final state goes to an output layer with 5 nodes. It is built for sequences.
+- **MLP:** the window is flattened into one vector of WS × 4 numbers → hidden layer (32 or 64 nodes, ReLU) → output layer with 5 nodes (one per class). It sees all samples at once and has no built-in notion of time order.
+- **GRU:** a recurrent layer (32 or 64 nodes) reads the window sample by sample (4 numbers each), keeping a memory → its final state goes to an output layer with 5 nodes. It is built for sequences.
 
 Training settings (identical for all 16, so the comparison is fair):
 
@@ -185,7 +200,7 @@ Training settings (identical for all 16, so the comparison is fair):
 | Optimizer | Adam, learning rate 0.001 |
 | Batch size | 64 |
 | Maximum epochs | 200 |
-| **Early stopping** | After each epoch, measure the loss on the validation set. If it has not improved for 15 epochs, stop and go back to the weights of the best epoch. |
+| **Early stopping** | After each epoch, measure the loss on the validation set (in its 8 random orientations). If it has not improved for 15 epochs, stop and go back to the weights of the best epoch. |
 | Random seed | Fixed (42), so results can be reproduced |
 
 For each model we save: its weights, its training curves (training and validation loss per epoch), and the epoch at which it stopped.
@@ -206,13 +221,15 @@ Each model is evaluated **once** on the test set, which it has never seen. Repor
 
 **The "best model" is chosen by its score on the validation set, not on the test set.** If we picked the winner by looking at test results, the test set would no longer be an unbiased exam.
 
-**The score that chooses the best model** is the average over the 5 classes of log(F1 + 0.2), with each class's F1 measured on the validation set. Ties go to the model with fewer parameters.
+**The score that chooses the best model** is the average over the 5 classes of log(F1 + 0.2), with each class's F1 measured on the validation set in its 8 random orientations (Step 3). Ties go to the model with fewer parameters.
 
 - **Why a logarithm:** it rewards balance. Raising one class from F1 = 0.9 to 1.0 adds little, but a class near F1 = 0 costs a lot. A model that recognizes all five activities reasonably beats one that is perfect on three and useless on two, even if their macro F1 is the same.
 - **Why + 0.2:** log(0) is minus infinity, so without the offset a single class with F1 = 0 would rule a model out completely. With it, F1 = 0 costs log(0.2) ≈ −1.6.
-- **A class with no validation windows counts as F1 = 0**, i.e. log(0.2). Otherwise a window size too long for a class (e.g. `throwing` with gaps at WS = 60) would get an easier exam with fewer classes. A model that cannot be checked on an activity cannot be trusted with it live.
+- **A class with no validation windows counts as F1 = 0**, i.e. log(0.2). Otherwise a window size too long for a class (e.g. `throwing` at WS = 60 before lost packets were filled) would get an easier exam with fewer classes. A model that cannot be checked on an activity cannot be trusted with it live.
 
-The rule is set in `src/config.py` (`SELECTION_OFFSET`) and applied in `src/evaluate.py`.
+The rule is set in `src/config.py` (`SELECTION_OFFSET`, `VAL_ROTATIONS`) and applied in `src/evaluate.py`.
+
+*Caution:* when several models are within a few hundredths of each other, the difference is noise; look at their per-class F1 before trusting the order.
 
 ### Step 6 — Detailed report of the best model
 
@@ -228,27 +245,29 @@ The rule is set in `src/config.py` (`SELECTION_OFFSET`) and applied in `src/eval
 Goal: a laptop with the Ubertooth shows live which activity is happening.
 
 ```
-ubertooth-btle ──► pipe ──► tshark (filter by MAC) ──► Python: decode X,Y,Z + time ──► buffer of last WS samples
+ubertooth-btle ──► pipe ──► tshark (filter by MAC) ──► Python: decode X,Y,Z + time ──► 100 ms grid, last WS samples
                                                                                         │
                                                     print the predicted class ◄── model ┘
 ```
 
 - **Capture:** `tshark` is the command-line engine of Wireshark and is installed together with it. It reads the Ubertooth pipe, keeps only the packets whose advertising address equals the MAC in `MAC_address.txt`, and prints the sensor bytes line by line. Python decodes X, Y, Z with the byte map from Step 4 of the Team Guide.
 - **Minimal environment:** a new Python virtual environment containing **only NumPy**. The trained network is small enough that its maths can be written directly in NumPy (a few matrix multiplications), so PyTorch — several hundred MB — is not needed on the laptop. A script exports the weights of the best model to a file, and verifies that the NumPy version gives the same outputs as PyTorch on the test set.
+- **Lost packets, as in training:** the buffer uses the same 100 ms grid. Each lost packet becomes a filled sample with the fill value stored in the exported model file, marked 0 in the 4th input. After a hole longer than 3.0 s the buffer starts again from empty. The windows it builds are identical to the training windows (checked by replaying the recording).
 - **Inference loop, designed for a slow laptop:** a background thread only stores incoming samples in a buffer holding the last `WS`. The main loop takes the newest `WS` samples, runs the model, prints the result, and only then takes the newest samples again. It does **not** try to classify at every new packet; if inference is slower than the packet rate, the samples in between are simply skipped, and no backlog builds up.
-- Output: one line per prediction with the time, the class and the confidence.
+- Output: one line per prediction with the time, the class, the confidence and how many samples of the window were filled.
 
 ## 5. Files to be created
 
 ```
 data/                        raw recording (compressed), labels.csv, the team's scripts,
-                             and dataset_clean.csv
+                             dataset_clean.csv and fill_value.json (value of a lost packet)
 src/
   parse_raw.py               raw log -> dataset_clean.csv (CRC check, precise time)
   config.py                  all settings in one place (WS values, sizes, paths, seed)
-  data.py                    load CSV, trim transitions, split 60/20/20, build windows
+  data.py                    load CSV, trim transitions, split 60/20/20, 100 ms grid with
+                             filled lost packets, build windows
                              (run on its own, it does the Step 0 inspection)
-  augment.py                 axis permutations and sign inversions
+  augment.py                 orientations, random rotations, time reversal; rotated validation
   models.py                  MLP and GRU definitions
   train.py                   trains the 16 models with early stopping
   evaluate.py                test metrics, summary table, best-model figures
@@ -277,7 +296,8 @@ results/                     created by the scripts: models, tables, figures
 |---|---|
 | Accuracy close to 100 % | Suspicious. Re-check that no window crosses the train/val/test boundaries. |
 | Model depends on the beacon's orientation | All classes augmented with the 48 orientations plus random 3D rotations; rotated-test check in Step 6. |
-| Lost packets make the real sampling period irregular | Gaps measured in Step 0; windows with gaps over 1.0 s discarded. |
-| The network recognizes an activity by its **packet loss** instead of its movement (loss depends on the activity: `throwing` loses far more than `static`, so its windows cover more time and look more jumpy) | Partly unavoidable, since the live demo has the same losses. Check the misclassified windows; record with the beacon close to the Ubertooth so that losses are low and similar for all activities. |
+| Lost packets make the real sampling period irregular | Fixed 100 ms grid; lost packets filled with a fixed value and marked as filled; holes over 3.0 s not filled. |
+| The network recognizes an activity by its **packet loss** instead of its movement (in our recordings `throwing` and `shaken` lose far more packets than the rest, and the 4th input shows the network exactly which ones) | Confirmed: the real/filled input alone gives `throwing` an F1 of about 0.65 (section 2). The live demo also loses packets, but how many depends on where the beacon is, not on the activity. Record all activities in the same conditions, close to the Ubertooth, so that losses are similar for all of them. |
 | 10 s is not enough to remove a slow hand-over | Check the Step 0 plots around each change of label; the trim length is one setting in `config.py`. |
-| Few windows for WS = 60 (6 s): each window needs 60 samples without a lost-packet gap, and short segments give few or none | Stride 1 maximizes the number of windows; early stopping limits overfitting. The Step 0 window counts show whether every set still has enough windows. |
+| Few windows for WS = 60 (6 s) | Lost packets are filled, so only holes over 3.0 s and the segment ends limit the windows; stride 1 maximizes them. The Step 0 window counts show whether every set has enough. |
+| Validation does not predict test for activities that change during the recording (`shaken`, `walking`) | Record several sessions per activity; treat close validation scores as a tie. |
