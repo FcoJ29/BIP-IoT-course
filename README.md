@@ -1,0 +1,214 @@
+# BLE Activity Recognition — ML workflow
+
+Mini-project 3 of the BIP IoT course. A Blue Charm BC021 beacon broadcasts its acceleration over Bluetooth Low Energy; we sniff those packets with an Ubertooth One and train a small neural network that recognizes five activities:
+
+**`static` · `shaken` · `tapped` · `walking` · `jumping`**
+
+This repository covers the machine-learning part: from the dataset CSV to trained models, test results and (optionally) a live demo. How the data is captured and decoded is described in the Team Guide PDF in this folder.
+
+> **Status:** this README describes the workflow we agreed on. The scripts are written following `PLAN.md` once the dataset CSV is in this folder. The plan also explains the reason behind every decision.
+
+## The workflow in one picture
+
+```
+dataset.csv ─► trim transitions ─► split 60/20/20 ─► windows ─► augmentation ─► train 12 models ─► test ─► best model report ─► (optional) live demo
+```
+
+## The ideas you need, in plain words
+
+You do not need an ML background to follow the project. These are the concepts used.
+
+### Samples and windows
+
+The beacon sends one reading (X, Y, Z) every 100 ms. One reading alone says almost nothing: a beacon being shaken and a beacon lying still can show the same values at one instant. What distinguishes the activities is how the values **change over time**. So the model always receives a **window**: a short run of consecutive readings.
+
+The window size (WS) is something we choose, and we try three options:
+
+| WS | Duration | Trade-off |
+|---|---|---|
+| 5 samples | 0.5 s | Fast answer, little information |
+| 15 samples | 1.5 s | Middle ground |
+| 30 samples | 3.0 s | More information, slower to react |
+
+Settings like this one, chosen by us and not learned by the network, are called **hyperparameters**.
+
+### Trimming the transitions
+
+The activities are recorded one after another, and the beacon is moved by hand from one to the next. For a few seconds around every change, the label in the file does not match what the beacon is really doing. Teaching the network with wrongly labelled data would confuse it, so we throw away the **first and last 10 seconds of every activity**. The only exceptions are the very start and the very end of the whole recording, where nobody is moving the beacon between activities.
+
+### Training, validation and test sets
+
+The data of each activity is divided into three parts, in time order:
+
+| Set | Share | Used for | Analogy |
+|---|---|---|---|
+| Training | 60 % | The network learns from it | Exercises with solutions |
+| Validation | 20 % | Deciding when to stop training and which model is best | Mock exam |
+| Test | 20 % | Final score, used once at the end | Real exam |
+
+The test set must stay unseen until the end. If we made any decision by looking at it, the final score would no longer be honest.
+
+The cut is done **per activity** (so each set has all five activities in the same proportion) and **before** creating the windows (otherwise overlapping, nearly identical windows would land in both training and test and the score would be inflated).
+
+### Data augmentation
+
+Imagine the beacon lying still on the desk: gravity shows up as about 1000 mg on the Z axis. Put it on its side and the same 1000 mg appears on X or Y; turn it upside down and it becomes −1000. All of these are `static`, but we cannot record every possible position.
+
+Instead we **create them from the data we have**: we reorder the three axes (6 ways) and flip their signs (8 ways), giving 48 orientations of the same recording. The numbers themselves are untouched. This is called **data augmentation**.
+
+- `static` and `shaken` get all 48 orientations: the beacon can be in any position.
+- `tapped` gets a reduced set of 16: to be tapped, the beacon lies flat on the table, so gravity is always on the Z axis. We may swap X and Y and flip signs (the beacon turned around on the table), but Z never changes place.
+- `walking` and `jumping` are not augmented.
+- It is applied only to the training set. Validation and test contain only real recordings.
+
+### The two types of model
+
+| | MLP (multi-layer perceptron) | GRU (gated recurrent unit) |
+|---|---|---|
+| How it reads a window | All values at once, as one long list of WS × 3 numbers | One reading after another, keeping a memory of what came before |
+| Strength | Simple and very fast | Designed for sequences; understands order in time |
+| Size options | 32 or 64 hidden nodes | 32 or 64 hidden nodes |
+
+More nodes means more capacity to learn, but also more risk of memorizing the training data.
+
+With 3 window sizes × 2 model types × 2 sizes we train **12 models** and compare them.
+
+### Early stopping
+
+Training repeats passes over the training set (**epochs**). At first the network improves on both training and validation data. After a while it keeps improving on the training data but gets worse on validation: it is memorizing instead of learning. This is **overfitting**.
+
+Early stopping watches the validation error after every epoch. When it has not improved for 15 epochs in a row, training stops and the network returns to its best version.
+
+### Metrics
+
+| Metric | Question it answers |
+|---|---|
+| **Accuracy** | Out of all windows, how many were classified correctly? |
+| **Precision** (per class) | When the model says "tapped", how often is it right? |
+| **Recall** (per class) | Out of all real "tapped" windows, how many did it find? |
+| **F1** (per class) | A single number combining precision and recall |
+| **Macro F1** | The average F1 over the five classes. Our main number for ranking models. |
+| **Confusion matrix** | A 5 × 5 table: rows are the real activity, columns are what the model answered. The diagonal holds the correct answers; everything off the diagonal shows which activity is mistaken for which. |
+
+## Requirements
+
+- Python 3.10 with these packages (the versions the project was developed with):
+
+  | Package | Version |
+  |---|---|
+  | PyTorch (`torch`) | 2.6 |
+  | NumPy | 1.26 |
+  | pandas | 2.2 |
+  | scikit-learn | 1.4 |
+  | matplotlib | 3.10 |
+
+- The dataset as a single CSV file in this folder, with columns `time, x, y, z, label` (x, y, z in mg).
+
+## How to run it
+
+All commands are run from this folder.
+
+```bash
+# 1. Train the 12 models (3 window sizes × MLP/GRU × 32/64 nodes)
+python src/train.py --data dataset.csv
+
+# 2. Test all of them and build the report for the best one
+python src/evaluate.py
+```
+
+### What you get
+
+| File | Content |
+|---|---|
+| `results/summary.csv` | One row per model: accuracy, macro F1, per-class precision and recall, number of parameters, inference time |
+| `results/comparison.png` | Bar chart comparing the 12 models |
+| `results/models/` | The trained weights of each model |
+| `results/best/confusion_matrix.png` | Confusion matrix of the best model |
+| `results/best/training_curves.png` | Training and validation loss per epoch, with the stopping point |
+| `results/best/classification_report.txt` | Precision, recall and F1 per class |
+| `results/best/misclassified.png` | Examples of windows the model got wrong |
+
+The best model is the one with the highest macro F1 on the **validation** set. Its test results are then reported.
+
+### How to read the results
+
+- Look at the confusion matrix first. A strong diagonal means the model works. A large number off the diagonal tells you which two activities are being confused.
+- `tapped` is expected to be the hardest: a tap lasts a few tens of milliseconds and we only get a reading every 100 ms, so many taps are simply not captured. `walking` and `jumping` may also be mixed up, since both are rhythmic body movements.
+- An accuracy of almost 100 % is a warning sign, not a success. Check that the three sets are really separate.
+- When two models score about the same, prefer the smaller and faster one.
+
+## Optional: real-time inference
+
+A laptop with the Ubertooth can show the detected activity live. It uses its own, much smaller Python environment.
+
+### How it works
+
+1. `ubertooth-btle` sniffs BLE advertising packets and writes them to a pipe.
+2. `tshark` (the command-line version of Wireshark, installed with it) reads the pipe and keeps only the packets from our beacon, using the MAC address in `MAC_address.txt`.
+3. The Python script decodes X, Y, Z from each packet and keeps the most recent WS readings.
+4. The model classifies those readings and prints the result.
+
+The script does **not** classify at every packet. It classifies once, and when it has finished, it takes the newest readings and classifies again. On a slow laptop this simply means fewer predictions per second; packets never pile up.
+
+### One-time setup
+
+In the training environment, export the best model:
+
+```bash
+python src/export_weights.py          # creates realtime/model.npz
+```
+
+On the laptop (copy the `realtime/` folder and `MAC_address.txt` to it):
+
+```bash
+sudo apt install ubertooth wireshark tshark
+python3 -m venv rt-env
+source rt-env/bin/activate
+pip install -r realtime/requirements.txt     # NumPy only
+```
+
+The only Python package needed is NumPy. The network is small, so its calculations are written directly as matrix operations and PyTorch is not required on the laptop.
+
+Before the first run, fill in the byte positions of X, Y and Z at the top of `realtime/realtime_inference.py` (the table from Step 4 of the Team Guide).
+
+### Running
+
+```bash
+# Terminal 1: capture
+mkfifo /tmp/pipe
+ubertooth-btle -n -q /tmp/pipe
+
+# Terminal 2: inference
+source rt-env/bin/activate
+python realtime/realtime_inference.py --pipe /tmp/pipe --mac-file MAC_address.txt
+```
+
+Example output:
+
+```
+12:03:41  shaken   (97 %)
+12:03:42  shaken   (97 %)
+12:03:44  static   (97 %)
+```
+
+## Repository layout
+
+```
+PLAN.md                 work plan and the reasons for each decision
+README.md               this file
+MAC_address.txt         MAC address of our beacon
+dataset.csv             the dataset (to be added)
+src/                    training and evaluation scripts
+realtime/               live inference script and its requirements
+results/                generated tables, figures and models
+```
+
+## Troubleshooting
+
+| Problem | Likely cause | What to do |
+|---|---|---|
+| Label not recognized | Label spelled differently in the CSV | Check the label names in `src/config.py` |
+| Accuracy near 100 % | Windows shared between sets | Check the split is done before windowing |
+| `tapped` confused with everything | Taps fall between samples | Try the larger window sizes; discuss it in the report |
+| Live script prints nothing | Wrong MAC, or beacon not advertising | Check the filter in Wireshark first (Step 3 of the Team Guide) |
+| Live values look wrong (no ~1000 mg when still) | Wrong byte positions or byte order | Redo the gravity test from Step 4 of the Team Guide |
