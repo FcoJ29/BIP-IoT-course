@@ -1,1 +1,4 @@
 __pycache__/
+
+# Uncompressed raw sniffer log (124 MB, over GitHub's 100 MB limit): the .gz is committed instead
+data/raw_all.txt
