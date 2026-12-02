@@ -1,0 +1,41 @@
+Best model: mlp_h32_ws60  (architecture MLP, 32 hidden nodes, window 60 samples = 6.0 s)
+Chosen by: macro F1 on the validation set = 0.834
+Parameters: 5957
+Training: best epoch 57, stopped at epoch 72
+
+TEST SET (1677 windows, never used for any decision)
+  accuracy  0.925
+  macro F1  0.712  (over the classes present in the test set)
+  misclassified windows: 125
+
+              precision    recall  f1-score   support
+
+      static      0.987     1.000     0.994       541
+      shaken      0.008     0.500     0.017         2
+     walking      0.997     0.724     0.839       449
+    throwing      0.000     0.000     0.000         0
+    rotating      1.000     1.000     1.000       685
+
+   micro avg      0.925     0.925     0.925      1677
+   macro avg      0.599     0.645     0.570      1677
+weighted avg      0.994     0.925     0.954      1677
+
+Confusion matrix (rows = real, columns = predicted):
+          static  shaken  walking  throwing  rotating
+static       541       0        0         0         0
+shaken         0       1        1         0         0
+walking        7     117      325         0         0
+throwing       0       0        0         0         0
+rotating       0       0        0         0       685
+
+ROBUSTNESS — test set turned into the 48 axis orientations and 48 random 3D rotations:
+  axis  : accuracy original 0.925, mean 0.882, min 0.816, max 0.932
+  random: accuracy original 0.925, mean 0.883, min 0.816, max 0.932
+  mean recall per class (random rotations):
+    static   original 1.000   mean 0.999   min 0.985
+    shaken   original 0.500   mean 0.875   min 0.000
+    walking  original 0.724   mean 0.565   min 0.314
+    throwing original nan   mean nan   min nan
+    rotating original 1.000   mean 1.000   min 1.000
+  Training uses random orientations, so the scores should barely change.
+  A large drop for a class means the model still relies on the orientation of the beacon for it.

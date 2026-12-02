@@ -41,9 +41,10 @@ Deliverables: a table comparing 16 trained models on the test set, a detailed an
 **Findings on the second recording and the first full training** (all 16 models):
 
 - The second recording (`walking`, `rotating`, recorded as `rolling`) loses far fewer packets: a gap over 0.3 s in 10–21 % of steps, against 26 % for `shaken` and 50 % for `throwing` in the first one.
-- With only the 48 axis swaps/flips, `static` resting tilted was always called `walking`. **Decision:** random 3D rotations added (Step 3). `static` recall on the test set went from about 50 % to 90–100 %. `rotating` is recognized almost perfectly (recall 0.92–1.00).
-- `walking` is the weakest class (recall 0.3–0.7), mostly mistaken for `shaken`. The walking got more intense towards the end of the recording (the variation of the acceleration grows from about 0.12 g in the training part to 0.21 g in the test part), so the test windows look more like shaking.
-- Validation and test scores still disagree (e.g. the model chosen on validation is one of the weakest on test), because the three sets cover different minutes of each activity and the activities change over time. More recordings (several sessions per activity) would make the choice of the best model more reliable.
+- With only the 48 axis swaps/flips, `static` resting tilted was always called `walking`. **Decision:** random 3D rotations added (Step 3). `static` recall on the test set went from about 50 % to 95–100 %. `rotating` is recognized almost perfectly (recall 0.88–1.00).
+- `walking` is the weakest class (recall 0.2–0.7), mostly mistaken for `shaken`. The walking got more intense towards the end of the recording (the variation of the acceleration grows from about 0.12 g in the training part to 0.21 g in the test part), so the test windows look more like shaking.
+- Validation and test scores often disagree (validation macro F1 0.53–0.83, test 0.52–0.72), because the three sets cover different minutes of each activity and the activities change over time. More recordings (several sessions per activity) would make the choice of the best model more reliable.
+- The current best model (MLP, 32 nodes, WS = 60; test accuracy 0.93, macro F1 0.71) is not comparable with the others: at WS = 60 the test set has no `throwing` windows and only 2 `shaken` windows. The results in `results/` are kept as a reference until `throwing` is recorded again.
 
 ## 3. Pipeline overview
 
