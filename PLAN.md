@@ -108,18 +108,22 @@ Two rules:
 
 ### Step 2 — Cut into windows
 
-A model does not classify one sample; it classifies a **window** of `WS` consecutive samples.
+A model does not classify one sample; it classifies a **window** of `WS` consecutive **received** packets.
 
-| WS | Duration | Input shape |
+| WS | Duration without lost packets | Input shape |
 |---|---|---|
-| 5 | 0.5 s | 5 × 3 |
-| 15 | 1.5 s | 15 × 3 |
-| 30 | 3.0 s | 30 × 3 |
-| 60 | 6.0 s | 60 × 3 |
+| 5 | 0.5 s | 5 × 4 |
+| 15 | 1.5 s | 15 × 4 |
+| 30 | 3.0 s | 30 × 4 |
+| 60 | 6.0 s | 60 × 4 |
+
+Each sample has **4 inputs**: X, Y, Z and **dt**, the time since the previous packet of the window, in seconds (0 for the first sample). Without lost packets dt is about 0.1; after a lost packet it is 0.2, 0.3, … So the network knows where packets are missing and how much time a window really covers.
+
+**Lost packets are never filled in.** Every value the network sees was actually received. A window simply skips over the missing time, which makes it last longer than WS × 0.1 s: with the first two recordings, a WS = 15 window lasts about 2 s for `static` and `rotating`, 2.7–2.8 s for `walking` and `shaken`, and 4.2 s for `throwing` (median values). We considered filling the gaps by interpolation, but for `throwing`, where 8 of every 10 packets are lost, most values would be invented.
 
 - Windows slide one sample at a time (stride 1), to get as many training examples as possible.
 - Values are divided by 1000 (mg → g) so they are around ±1, which neural networks handle better. The same constant is used for all three axes, which keeps the augmentation of Step 3 valid.
-- Windows that contain a large time gap (missing packets for more than 0.3 s) are discarded.
+- Windows that contain a long gap (no packet for more than **1.0 s**) are discarded. The plan started with 0.3 s, but that removed almost all `shaken` and `throwing` windows (section 2). With recordings that lose fewer packets, this limit can go back down.
 
 ### Step 3 — Data augmentation (training set only)
 
@@ -127,27 +131,29 @@ A model does not classify one sample; it classifies a **window** of `WS` consecu
 
 - **Permuting axes:** reorder (X, Y, Z), e.g. → (Z, X, Y). 6 possible orders.
 - **Inverting axes:** multiply one or more axes by −1. 8 possible sign combinations.
-
+- **Random 3D rotation:** turn the window by a random angle around a random axis. The 48 swaps and sign flips only give positions with gravity along one axis; the random rotation also covers tilted positions, like a beacon leaning against something or held at an angle.
 - **Reversing time:** play the window backwards (last sample first). A beacon shaken or rotated backwards is still shaken or rotated.
 
-The values themselves are never changed, only where they sit, their sign and their order. All five classes receive all 48 orientations, because none of the activities depends on how the beacon is oriented. Time reversal is only used where the activity looks the same backwards:
+The size of the acceleration is never changed, only its direction and the order of the samples. dt is not changed by a rotation; when a window is reversed, its dt values are reversed with it, so they still match the samples. All five classes receive the orientation changes (one of the 48 swaps/flips, then a random rotation), because none of the activities depends on how the beacon is oriented. Time reversal is only used where the activity looks the same backwards:
 
-| Class | Axis permutations | Sign inversions | Time reversal | Variants | Reason |
-|---|---|---|---|---|---|
-| `static` | all 6 | all 8 | yes | 96 | The beacon can rest on any face; a still beacon looks the same backwards. |
-| `shaken` | all 6 | all 8 | yes | 96 | It can be held in any orientation; shaking back and forth looks the same backwards. |
-| `walking` | all 6 | all 8 | **no** | 48 | The beacon can be carried in any orientation. But each step has a sharp impact (heel strike) followed by a smoother phase; backwards, the impact would come at the end, which does not happen. |
-| `throwing` | all 6 | all 8 | **no** | 48 | The beacon can be held, thrown and caught in any orientation. But a throw is not symmetric in time (push up, free fall, sudden stop when caught); backwards it is not a real throw. |
-| `rotating` | all 6 | all 8 | yes | 96 | Rotation can start from any orientation and turn around any axis; backwards it is a rotation in the other direction. |
+| Class | Orientation (48 swaps/flips + random rotation) | Time reversal | Reason |
+|---|---|---|---|
+| `static` | yes | yes | The beacon can rest in any position; a still beacon looks the same backwards. |
+| `shaken` | yes | yes | It can be held in any orientation; shaking back and forth looks the same backwards. |
+| `walking` | yes | **no** | The beacon can be carried in any orientation. But each step has a sharp impact (heel strike) followed by a smoother phase; backwards, the impact would come at the end, which does not happen. |
+| `throwing` | yes | **no** | The beacon can be held, thrown and caught in any orientation. But a throw is not symmetric in time (push up, free fall, sudden stop when caught); backwards it is not a real throw. |
+| `rotating` | yes | yes | Rotation can start from any orientation and turn around any axis; backwards it is a rotation in the other direction. |
 
 Other decisions:
 
 | Decision | Why |
 |---|---|
 | Applied only to the **training** set | Validation and test must contain only real, recorded data. |
-| Applied **randomly, on the fly**: every time a window is shown to the network, it gets one of its allowed variants at random | Storing all the copies would make the training set up to 96× bigger. On-the-fly uses no extra memory, and the network still sees every orientation over the epochs. |
+| Applied **randomly, on the fly**: every time a window is shown to the network, it gets a new random orientation (and, where allowed, a random time direction) | Random rotations have infinitely many possibilities, so they cannot be stored. On-the-fly uses no extra memory, and the network sees a different version of each window in every epoch. |
 
-*Risk to watch:* if augmentation is not effective, the network may still depend on the orientations we recorded (a shortcut such as "gravity on this axis ⇒ walking"). We check this in Step 6 by also evaluating the best model on a rotated copy of the test set.
+*Why the random rotation was added:* with only the 48 swaps/flips, a `static` beacon resting tilted (gravity shared between X and Y) was always classified as `walking`. All training `static` windows had gravity along one axis, while `walking` is always carried tilted, so the network had learned the shortcut "tilted ⇒ walking".
+
+*Risk to watch:* if augmentation is not effective, the network may still depend on the orientations we recorded. We check this in Step 6 by also evaluating the best model on rotated copies of the test set.
 
 ### Step 4 — Train the 16 models
 
@@ -161,7 +167,7 @@ Every combination of:
 
 → 4 × 2 × 2 = **16 models**.
 
-- **MLP:** the window is flattened into one vector of WS × 3 numbers → hidden layer (32 or 64 nodes, ReLU) → output layer with 5 nodes (one per class). It sees all samples at once and has no built-in notion of time order.
+- **MLP:** the window is flattened into one vector of WS × 4 numbers → hidden layer (32 or 64 nodes, ReLU) → output layer with 5 nodes (one per class). It sees all samples at once and has no built-in notion of time order.
 - **GRU:** a recurrent layer (32 or 64 nodes) reads the window sample by sample, keeping a memory → its final state goes to an output layer with 5 nodes. It is built for sequences.
 
 Training settings (identical for all 16, so the comparison is fair):
@@ -197,7 +203,7 @@ Each model is evaluated **once** on the test set, which it has never seen. Repor
 - Per-class precision / recall / F1 table.
 - Training curves, with the early-stopping epoch marked.
 - A few misclassified windows plotted (X/Y/Z), to understand *why* it fails.
-- Robustness check: accuracy on the test set after applying the 48 orientation variants (see the risk in Step 3). Since every class is trained with all 48 orientations, the accuracy should barely change.
+- Robustness check: accuracy on the test set turned into the 48 axis orientations and into 48 random 3D rotations (see the risk in Step 3). Since training uses random orientations, the accuracy should barely change.
 - 2–3 sentences of interpretation. We expect `throwing` to do badly with WS = 5: one throw-and-catch lasts a little over half a second (5–6 samples), so a 0.5 s window does not even contain one full throw and can look like a piece of `shaken`. From WS = 15 on, every window holds two or more throws and the rhythm becomes visible.
 
 ### Step 7 — (Optional) Real-time inference
@@ -205,7 +211,7 @@ Each model is evaluated **once** on the test set, which it has never seen. Repor
 Goal: a laptop with the Ubertooth shows live which activity is happening.
 
 ```
-ubertooth-btle ──► pipe ──► tshark (filter by MAC) ──► Python: decode X,Y,Z ──► buffer of last WS samples
+ubertooth-btle ──► pipe ──► tshark (filter by MAC) ──► Python: decode X,Y,Z + time ──► buffer of last WS samples
                                                                                         │
                                                     print the predicted class ◄── model ┘
 ```
@@ -253,7 +259,8 @@ results/                     created by the scripts: models, tables, figures
 | Risk | What we do about it |
 |---|---|
 | Accuracy close to 100 % | Suspicious. Re-check that no window crosses the train/val/test boundaries. |
-| Model depends on the beacon's orientation | All classes augmented with the 48 orientations; rotated-test check in Step 6. |
-| Lost packets make the real sampling period irregular | Gaps measured in Step 0; windows with large gaps discarded. |
+| Model depends on the beacon's orientation | All classes augmented with the 48 orientations plus random 3D rotations; rotated-test check in Step 6. |
+| Lost packets make the real sampling period irregular | Gaps measured in Step 0; dt given as a 4th input; windows with gaps over 1.0 s discarded. |
+| The network recognizes an activity by its **packet loss** instead of its movement (dt shows the loss, and loss depends on the activity: `throwing` loses far more than `static`) | Partly unavoidable, since the live demo has the same losses. Check the misclassified windows; record with the beacon close to the Ubertooth so that losses are low and similar for all activities. |
 | 10 s is not enough to remove a slow hand-over | Check the Step 0 plots around each change of label; the trim length is one setting in `config.py`. |
 | Few windows for WS = 60 (6 s): each window needs 60 samples without a lost-packet gap, and short segments give few or none | Stride 1 maximizes the number of windows; early stopping limits overfitting. The Step 0 window counts show whether every set still has enough windows. |

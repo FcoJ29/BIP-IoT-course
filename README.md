@@ -33,6 +33,10 @@ The window size (WS) is something we choose, and we try four options:
 
 Settings like this one, chosen by us and not learned by the network, are called **hyperparameters**.
 
+### Lost packets
+
+The Ubertooth does not receive every packet: depending on the activity, 3 to 8 of every 10 are lost. We never invent the missing values. A window is WS packets that really arrived, so it can last longer than the table above says. To let the network know, each reading gets a fourth input next to X, Y and Z: **dt**, the time since the previous reading (about 0.1 s normally, 0.2 s after one lost packet, and so on). Windows with a hole longer than 1 s are thrown away.
+
 ### Trimming the transitions
 
 The activities are recorded one after another, and the beacon is moved by hand from one to the next. For a few seconds around every change, the label in the file does not match what the beacon is really doing. Teaching the network with wrongly labelled data would confuse it, so we throw away the **first and last 10 seconds of every activity**. The only exceptions are the very start and the very end of the whole recording, where nobody is moving the beacon between activities.
@@ -55,9 +59,9 @@ The cut is done **per activity** (so each set has all five activities in the sam
 
 Imagine the beacon lying still on the desk: gravity shows up as about 1000 mg on the Z axis. Put it on its side and the same 1000 mg appears on X or Y; turn it upside down and it becomes −1000. All of these are `static`, but we cannot record every possible position.
 
-Instead we **create them from the data we have**: we reorder the three axes (6 ways) and flip their signs (8 ways), giving 48 orientations of the same recording. The numbers themselves are untouched. This is called **data augmentation**.
+Instead we **create them from the data we have**: we reorder the three axes (6 ways) and flip their signs (8 ways), giving 48 orientations of the same recording, and then turn it by a random 3D rotation, so tilted positions are covered too. The size of the acceleration is untouched, only its direction changes. This is called **data augmentation**.
 
-- All five classes get all 48 orientations: in every activity the beacon can be held in any position.
+- All five classes get these orientation changes: in every activity the beacon can be held in any position. (Without the random rotation, a still beacon resting tilted was mistaken for `walking`, because walking was the only activity recorded tilted.)
 - `static`, `shaken` and `rotating` can also be **played backwards** (last reading first): a still, shaken or rotated beacon looks the same in reverse. `walking` and `throwing` cannot: a step or a throw played backwards is not a real step or throw (for example, the sudden stop when the beacon is caught would come before it is thrown).
 - It is applied only to the training set. Validation and test contain only real recordings.
 
@@ -65,7 +69,7 @@ Instead we **create them from the data we have**: we reorder the three axes (6 w
 
 | | MLP (multi-layer perceptron) | GRU (gated recurrent unit) |
 |---|---|---|
-| How it reads a window | All values at once, as one long list of WS × 3 numbers | One reading after another, keeping a memory of what came before |
+| How it reads a window | All values at once, as one long list of WS × 4 numbers (X, Y, Z, dt) | One reading after another, keeping a memory of what came before |
 | Strength | Simple and very fast | Designed for sequences; understands order in time |
 | Size options | 32 or 64 hidden nodes | 32 or 64 hidden nodes |
 
@@ -144,7 +148,7 @@ python src/evaluate.py
 | `results/best/training_curves.png` | Training and validation loss per epoch, with the stopping point |
 | `results/best/classification_report.txt` | Precision, recall and F1 per class, confusion matrix and the rotation test |
 | `results/best/misclassified.png` | Examples of windows the model got wrong |
-| `results/best/robustness.csv` | Accuracy of the best model on the test set turned into each of the 48 orientations |
+| `results/best/robustness.csv` | Accuracy of the best model on the test set turned into the 48 axis orientations and 48 random rotations |
 
 The best model is the one with the highest macro F1 on the **validation** set. Its test results are then reported.
 

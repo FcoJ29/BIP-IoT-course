@@ -27,7 +27,7 @@ from sklearn.metrics import (accuracy_score, classification_report, confusion_ma
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as C  # noqa: E402
-from augment import all_48  # noqa: E402
+from augment import all_48, random_rotations, rotate_windows  # noqa: E402
 from data import AXIS_COLORS, macro_f1, make_windows, prepare  # noqa: E402
 from models import build_model  # noqa: E402
 
@@ -56,7 +56,7 @@ def time_per_window_ms(model, ws, reps=300):
     """Average time to classify ONE window on the CPU with one thread (like a live demo)."""
     threads = torch.get_num_threads()
     torch.set_num_threads(1)
-    x = torch.zeros(1, ws, 3)
+    x = torch.zeros(1, ws, C.N_FEATURES)
     for _ in range(20):
         model(x)
     t0 = time.perf_counter()
@@ -158,8 +158,9 @@ def misclassified_figure(test, proba, path, n_max=8, seed=C.SEED):
     rows = int(np.ceil(len(pick) / cols))
     fig, axes = plt.subplots(rows, cols, figsize=(11, 2.6 * rows), squeeze=False)
     for ax, i in zip(axes.flat, pick):
-        win = test["X"][i] * C.SCALE_MG
-        t = np.arange(len(win)) * C.SAMPLE_PERIOD_S
+        win = test["X"][i, :, :3] * C.SCALE_MG
+        t = (np.cumsum(test["X"][i, :, 3]) if test["X"].shape[2] > 3      # real time of each packet
+             else np.arange(len(win)) * C.SAMPLE_PERIOD_S)
         for a in range(3):
             ax.plot(t, win[:, a], lw=1.5, marker="o", ms=3, color=AXIS_COLORS[a], label="XYZ"[a])
         ax.set_title(f"real: {C.LABELS[test['y'][i]]}  →  predicted: {C.LABELS[pred[i]]} "
@@ -177,12 +178,19 @@ def misclassified_figure(test, proba, path, n_max=8, seed=C.SEED):
     return len(wrong)
 
 
+N_ROTATIONS = 48
+
+
 def robustness(model, test):
-    """Accuracy and per-class recall on the test set rotated into each of the 48 orientations."""
+    """Accuracy and per-class recall on the test set turned into other orientations:
+    row 0 = original, then the 48 axis variants, then N_ROTATIONS random 3D rotations."""
+    gen = torch.Generator().manual_seed(C.SEED)
+    mats = [("axis", m) for m in all_48()] + \
+           [("random", m) for m in random_rotations(N_ROTATIONS, generator=gen).numpy()]
     rows = []
-    for k, m in enumerate(all_48()):
-        pred = predict(model, test["X"] @ m).argmax(1)
-        row = {"variant": k, "accuracy": accuracy_score(test["y"], pred)}
+    for k, (kind, m) in enumerate(mats):
+        pred = predict(model, rotate_windows(test["X"], m)).argmax(1)
+        row = {"variant": k, "kind": kind, "accuracy": accuracy_score(test["y"], pred)}
         for c, lab in enumerate(C.LABELS):
             sel = test["y"] == c
             row[f"recall_{lab}"] = (pred[sel] == c).mean() if sel.any() else np.nan
@@ -220,15 +228,17 @@ def best_report(ckpt, test, proba, out_dir):
         "Confusion matrix (rows = real, columns = predicted):",
         pd.DataFrame(cm, index=C.LABELS, columns=C.LABELS).to_string(),
         "",
-        "ROBUSTNESS — test set rotated into each of the 48 orientations (axis order x signs):",
-        f"  accuracy: original {rob.accuracy.iloc[0]:.3f}, mean {rob.accuracy.mean():.3f}, "
-        f"min {rob.accuracy.min():.3f}, max {rob.accuracy.max():.3f}",
-        "  mean recall per class over the 48 orientations:",
+        f"ROBUSTNESS — test set turned into the 48 axis orientations and {N_ROTATIONS} random 3D rotations:",
     ]
+    for kind, r in rob.groupby("kind", sort=False):
+        lines.append(f"  {kind:6s}: accuracy original {rob.accuracy.iloc[0]:.3f}, mean {r.accuracy.mean():.3f}, "
+                     f"min {r.accuracy.min():.3f}, max {r.accuracy.max():.3f}")
+    lines.append("  mean recall per class (random rotations):")
+    rnd = rob[rob.kind == "random"]
     for lab in C.LABELS:
-        r = rob[f"recall_{lab}"]
-        lines.append(f"    {lab:8s} original {r.iloc[0]:.3f}   mean {r.mean():.3f}   min {r.min():.3f}")
-    lines.append("  All classes are trained with the 48 orientations, so the scores should barely change.\n"
+        r = rnd[f"recall_{lab}"]
+        lines.append(f"    {lab:8s} original {rob[f'recall_{lab}'].iloc[0]:.3f}   mean {r.mean():.3f}   min {r.min():.3f}")
+    lines.append("  Training uses random orientations, so the scores should barely change.\n"
                  "  A large drop for a class means the model still relies on the orientation of the beacon for it.")
     text = "\n".join(lines)
     (out_dir / "classification_report.txt").write_text(text + "\n")

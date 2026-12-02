@@ -53,7 +53,12 @@ SPLITS = ("train", "val", "test")
 WINDOW_SIZES = [5, 15, 30, 60]
 STRIDE = 1
 SCALE_MG = 1000.0    # values are divided by this: mg -> g
-MAX_GAP_S = 0.3      # windows with a hole longer than this (lost packets) are discarded
+MAX_GAP_S = 1.0      # windows with a hole longer than this (lost packets) are discarded
+# Inputs per sample: X, Y, Z in g, and dt = time since the previous packet in the
+# window, in seconds (0 for the first sample). dt tells the network where packets were lost.
+# To train without dt, use FEATURES = ["x", "y", "z"].
+FEATURES = ["x", "y", "z", "dt"]
+N_FEATURES = len(FEATURES)
 
 # ----------------------------------------------------------------------------
 # Augmentation (Step 3) — what each class is allowed to receive
@@ -68,6 +73,9 @@ AUGMENT = {
     "throwing": "all",
     "rotating": "all",
 }
+# After the axis variant, turn the window by a random 3D rotation (any angle), so that
+# tilted positions are covered too (classes with rule "all" only).
+RANDOM_ROTATION = True
 # Time reversal: the window is played backwards (last sample first). Only for
 # activities that look physically the same backwards; walking and throwing do not.
 REVERSIBLE = ["static", "shaken", "rotating"]

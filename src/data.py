@@ -149,10 +149,12 @@ def prepare(path) -> tuple[pd.DataFrame, pd.DataFrame]:
 def make_windows(df: pd.DataFrame, ws: int) -> dict:
     """Cut every (segment, split) block into windows of `ws` samples, stride 1.
 
-    Returns {split: {"X": float32 [N, ws, 3] in g, "y": int64 [N],
+    Returns {split: {"X": float32 [N, ws, 4] = X, Y, Z in g and dt in s, "y": int64 [N],
                      "t0": start time of each window, "segment": segment id}}.
-    No window crosses a block boundary or a trimmed gap, and windows with a
-    hole longer than MAX_GAP_S are discarded."""
+    Only received packets are used (nothing is filled in). No window crosses a
+    block boundary or a trimmed gap, and windows with a hole longer than
+    MAX_GAP_S are discarded. dt is the time since the previous sample of the same
+    window, so the first sample of every window has dt = 0."""
     out = {}
     for split in C.SPLITS:
         Xs, ys, t0s, segs = [], [], [], []
@@ -165,6 +167,10 @@ def make_windows(df: pd.DataFrame, ws: int) -> dict:
             t = block.t.to_numpy()
             # windows: [n - ws + 1, ws, 3]
             win = np.lib.stride_tricks.sliding_window_view(a, ws, axis=0).transpose(0, 2, 1)
+            tw = np.lib.stride_tricks.sliding_window_view(t, ws)            # [n - ws + 1, ws]
+            dtw = np.diff(tw, axis=1, prepend=tw[:, :1]).astype(np.float32)  # first dt = 0
+            if "dt" in C.FEATURES:
+                win = np.concatenate([win, dtw[..., None]], axis=2)          # [.., ws, 4]
             starts = np.arange(0, n - ws + 1, C.STRIDE)
             # A window is valid if none of its ws-1 inner steps is a big gap
             big_gap = np.concatenate([[0], np.cumsum(np.diff(t) > C.MAX_GAP_S)])
@@ -178,7 +184,7 @@ def make_windows(df: pd.DataFrame, ws: int) -> dict:
             out[split] = {"X": np.ascontiguousarray(np.concatenate(Xs)), "y": np.concatenate(ys),
                           "t0": np.concatenate(t0s), "segment": np.concatenate(segs)}
         else:
-            out[split] = {"X": np.zeros((0, ws, 3), np.float32), "y": np.zeros(0, np.int64),
+            out[split] = {"X": np.zeros((0, ws, C.N_FEATURES), np.float32), "y": np.zeros(0, np.int64),
                           "t0": np.zeros(0), "segment": np.zeros(0, np.int64)}
     return out
 
