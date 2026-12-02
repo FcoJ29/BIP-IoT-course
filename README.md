@@ -6,7 +6,7 @@ Mini-project 3 of the BIP IoT course. A Blue Charm BC021 beacon broadcasts its a
 
 This repository covers the machine-learning part: from the dataset CSV to trained models, test results and (optionally) a live demo. How the data is captured and decoded is described in the Team Guide PDF in this folder.
 
-> **Status:** this README describes the workflow we agreed on. The scripts are written following `PLAN.md` once the dataset CSV is in this folder. The plan also explains the reason behind every decision.
+> **Status:** the scripts follow `PLAN.md` (which also explains the reason behind every decision). They have been tested end to end on synthetic data only; the real results will come once the dataset CSV is in this folder.
 
 ## The workflow in one picture
 
@@ -109,24 +109,33 @@ Early stopping watches the validation error after every epoch. When it has not i
 All commands are run from this folder.
 
 ```bash
+# 0. Inspect the dataset: samples per label, segments, lost packets, trimming,
+#    windows per set, plots in results/inspection/
+python src/data.py --data dataset.csv
+
 # 1. Train the 12 models (3 window sizes × MLP/GRU × 32/64 nodes)
 python src/train.py --data dataset.csv
 
 # 2. Test all of them and build the report for the best one
-python src/evaluate.py
+python src/evaluate.py --data dataset.csv
 ```
+
+`--data` can be left out when the file is called `dataset.csv`. All settings (labels, trim length, window sizes, training settings) are in `src/config.py`. To train only some models, e.g. `python src/train.py --ws 15 --arch gru --hidden 64`. Training uses the GPU if there is one, otherwise the CPU.
 
 ### What you get
 
 | File | Content |
 |---|---|
+| `results/inspection/` | Step 0: plots of the recording (trimmed parts and the three sets shaded), one plot per activity, segment and count tables |
+| `results/training_log.csv` | One row per model: stopping epoch, best validation loss and macro F1, training time |
 | `results/summary.csv` | One row per model: accuracy, macro F1, per-class precision and recall, number of parameters, inference time |
 | `results/comparison.png` | Bar chart comparing the 12 models |
-| `results/models/` | The trained weights of each model |
-| `results/best/confusion_matrix.png` | Confusion matrix of the best model |
+| `results/models/` | The trained weights of each model, with its training curves |
+| `results/best/confusion_matrix.png` | Confusion matrix of the best model (counts and percentages) |
 | `results/best/training_curves.png` | Training and validation loss per epoch, with the stopping point |
-| `results/best/classification_report.txt` | Precision, recall and F1 per class |
+| `results/best/classification_report.txt` | Precision, recall and F1 per class, confusion matrix and the rotation test |
 | `results/best/misclassified.png` | Examples of windows the model got wrong |
+| `results/best/robustness.csv` | Accuracy of the best model on the test set turned into each of the 48 orientations |
 
 The best model is the one with the highest macro F1 on the **validation** set. Its test results are then reported.
 
@@ -155,7 +164,7 @@ The script does **not** classify at every packet. It classifies once, and when i
 In the training environment, export the best model:
 
 ```bash
-python src/export_weights.py          # creates realtime/model.npz
+python src/export_weights.py --data dataset.csv   # creates realtime/model.npz and checks it against PyTorch
 ```
 
 On the laptop (copy the `realtime/` folder and `MAC_address.txt` to it):
@@ -181,6 +190,12 @@ ubertooth-btle -n -q /tmp/pipe
 # Terminal 2: inference
 source rt-env/bin/activate
 python realtime/realtime_inference.py --pipe /tmp/pipe --mac-file MAC_address.txt
+```
+
+Without the Ubertooth, you can test the script by replaying a recorded CSV (here 5× faster than real time); the recorded label is printed next to each prediction:
+
+```bash
+python realtime/realtime_inference.py --replay dataset.csv --speed 5
 ```
 
 Example output:

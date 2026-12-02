@@ -213,6 +213,7 @@ dataset.csv                  (provided by the team)
 src/
   config.py                  all settings in one place (WS values, sizes, paths, seed)
   data.py                    load CSV, trim transitions, split 60/20/20, build windows
+                             (run on its own, it does the Step 0 inspection)
   augment.py                 axis permutations and sign inversions
   models.py                  MLP and GRU definitions
   train.py                   trains the 12 models with early stopping

@@ -1,0 +1,79 @@
+"""All settings of the ML pipeline in one place.
+
+Change values here, not inside the other scripts. Every choice is explained in PLAN.md.
+"""
+from pathlib import Path
+
+# ----------------------------------------------------------------------------
+# Paths
+# ----------------------------------------------------------------------------
+ROOT = Path(__file__).resolve().parent.parent
+DATA_PATH = ROOT / "dataset.csv"
+RESULTS_DIR = ROOT / "results"
+MODELS_DIR = RESULTS_DIR / "models"
+BEST_DIR = RESULTS_DIR / "best"
+INSPECT_DIR = RESULTS_DIR / "inspection"
+REALTIME_DIR = ROOT / "realtime"
+EXPORT_PATH = REALTIME_DIR / "model.npz"
+
+# ----------------------------------------------------------------------------
+# Dataset (Step 0)
+# ----------------------------------------------------------------------------
+# Column names in the CSV. SESSION_COL is optional: if the column is missing,
+# the whole file is treated as a single recording.
+TIME_COL = "time"
+AXIS_COLS = ["x", "y", "z"]
+LABEL_COL = "label"
+SESSION_COL = "session"
+
+# The five classes. Labels in the CSV are compared in lower case without spaces,
+# so "Static " also matches "static". The order fixes the class numbers 0..4.
+LABELS = ["static", "shaken", "tapped", "walking", "jumping"]
+
+SAMPLE_PERIOD_S = 0.1  # the beacon advertises every 100 ms
+
+# ----------------------------------------------------------------------------
+# Trimming and split (Step 1)
+# ----------------------------------------------------------------------------
+TRIM_S = 10.0                  # seconds removed on each side of every change of label
+SPLIT_FRACTIONS = (0.6, 0.2, 0.2)   # train, validation, test (in time order)
+SPLITS = ("train", "val", "test")
+
+# ----------------------------------------------------------------------------
+# Windows (Step 2)
+# ----------------------------------------------------------------------------
+WINDOW_SIZES = [5, 15, 30]
+STRIDE = 1
+SCALE_MG = 1000.0    # values are divided by this: mg -> g
+MAX_GAP_S = 0.3      # windows with a hole longer than this (lost packets) are discarded
+
+# ----------------------------------------------------------------------------
+# Augmentation (Step 3) — what each class is allowed to receive
+#   "all"    : 6 axis orders x 8 sign combinations = 48 variants
+#   "xy"     : X<->Y swap only (Z stays) x 8 sign combinations = 16 variants
+#   "none"   : no augmentation
+# ----------------------------------------------------------------------------
+AUGMENT = {
+    "static": "all",
+    "shaken": "all",
+    "tapped": "xy",
+    "walking": "none",
+    "jumping": "none",
+}
+
+# ----------------------------------------------------------------------------
+# Models and training (Step 4)
+# ----------------------------------------------------------------------------
+ARCHITECTURES = ["mlp", "gru"]
+HIDDEN_SIZES = [32, 64]
+
+LEARNING_RATE = 1e-3
+BATCH_SIZE = 64
+MAX_EPOCHS = 200
+PATIENCE = 15        # early stopping: epochs without validation improvement
+SEED = 42
+
+
+def model_name(arch: str, hidden: int, ws: int) -> str:
+    """Short, unique name of one of the 12 models, e.g. 'gru_h64_ws15'."""
+    return f"{arch}_h{hidden}_ws{ws}"
