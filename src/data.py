@@ -67,6 +67,12 @@ def load_dataset(path) -> pd.DataFrame:
     else:
         df["session"] = "all"
 
+    dropped = df.label.isin(C.DROP_LABELS)
+    if dropped.any():
+        print(f"[data] dropped {dropped.sum()} rows of classes no longer used: "
+              f"{sorted(df.label[dropped].unique())}")
+        df = df[~dropped].reset_index(drop=True)
+
     unknown = sorted(set(df.label) - set(C.LABELS))
     if unknown:
         sys.exit(f"[data] labels not in config.LABELS: {unknown}. Expected {C.LABELS}. "

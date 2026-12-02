@@ -13,11 +13,11 @@ From a short sequence of those readings, a small neural network must say which o
 |---|---|
 | `static` | The beacon is still, resting on any of its faces |
 | `shaken` | The beacon is shaken continuously in the hand |
-| `tapped` | The beacon itself is tapped repeatedly while lying flat on the table |
 | `walking` | Someone walks while carrying the beacon |
 | `throwing` | The beacon is thrown in the air and caught again, at a steady rhythm (each throw lasts a little over half a second) |
+| `rotating` | The beacon is rotated in the hand |
 
-> These classes replace the ones in the Team Guide (*flat, tilted, shaken, tapped*).
+> These classes replace the ones in the Team Guide (*flat, tilted, shaken, tapped*). `tapped` was part of our first plan but was removed after the first recording: at our sampling rate most taps are not captured, so a tapped beacon looks like a still one (see section 2).
 
 Deliverables: a table comparing 16 trained models on the test set, a detailed analysis of the best one (including its confusion matrix), and — optionally — a script that recognizes the activity live.
 
@@ -35,7 +35,8 @@ Deliverables: a table comparing 16 trained models on the test set, a detailed an
 
 - With the 0.3 s gap rule of Step 2, packet loss leaves almost no windows for `shaken` and `throwing` at WS ≥ 15. Even with a 2 s rule, `throwing` gets no test windows at WS = 60. The gap rule is still open; the best fix is a recording with less packet loss (beacon closer to the Ubertooth).
 - `static` was recorded on several faces, one after another, so training, validation and test contain different faces. Validation happened to contain no flat `static` windows, so its scores were misleadingly high.
-- `static` lying flat is classified as `tapped`, even in the training data: with so few samples per second, most taps are not captured and a tapped window looks like a still, flat beacon (the risk foreseen in Step 6).
+- `static` lying flat was classified as `tapped`, even in the training data: with so few samples per second, most taps are not captured and a tapped window looks like a still, flat beacon. **Decision:** `tapped` is removed and replaced by `rotating`. Its rows in the first recording are dropped when loading (`DROP_LABELS` in `src/config.py`).
+- `walking` and `rotating` will come with the next recording.
 
 ## 3. Pipeline overview
 
@@ -46,7 +47,7 @@ raw log + labels.csv ──► parse_raw.py (valid packets only) ──► datas
 [0] Inspect ──► [1] Trim transitions, split 60/20/20 per label ──► [2] Cut into windows (WS = 5, 15, 30, 60)
                                                         │
                                                         ▼
-                                  [3] Augment (training set only; all classes, tapped limited)
+                                  [3] Augment (training set only; 48 orientations, time reversal where valid)
                                                         │
                                                         ▼
                          [4] Train 16 models (MLP/GRU × 32/64 × 4 WS), early stopping
@@ -79,7 +80,7 @@ raw log + labels.csv ──► parse_raw.py (valid packets only) ──► datas
 with two exceptions: the beginning of the very first segment of the recording and the end of the very last one are kept, because no hand-over happens there.
 
 ```
-recording:  |── static ──|── shaken ──|── tapped ──|── walking ──|── throwing ──|
+recording:  |── static ──|── shaken ──|── walking ──|── throwing ──|─ rotating ─|
 discarded:             ▓▓ ▓▓        ▓▓ ▓▓        ▓▓ ▓▓         ▓▓ ▓▓
                        (10 s on each side of every change of label)
 ```
@@ -91,9 +92,9 @@ The cut uses the timestamps, not a fixed number of rows, so lost packets do not 
 ```
 static:   |──────── train 60% ────────|── val 20% ──|── test 20% ──|
 shaken:   |──────── train 60% ────────|── val 20% ──|── test 20% ──|
-tapped:   ...
 walking:  ...
-throwing:  ...
+throwing: ...
+rotating: ...
 ```
 
 If a label was recorded in several segments, the same cut is made inside each segment.
@@ -127,24 +128,26 @@ A model does not classify one sample; it classifies a **window** of `WS` consecu
 - **Permuting axes:** reorder (X, Y, Z), e.g. → (Z, X, Y). 6 possible orders.
 - **Inverting axes:** multiply one or more axes by −1. 8 possible sign combinations.
 
-The values themselves are never changed, only where they sit and their sign. Which variants are allowed depends on the class:
+- **Reversing time:** play the window backwards (last sample first). A beacon shaken or rotated backwards is still shaken or rotated.
 
-| Class | Axis permutations | Sign inversions | Variants | Reason |
-|---|---|---|---|---|
-| `static` | all 6 | all 8 | 48 | The beacon can rest on any face. |
-| `shaken` | all 6 | all 8 | 48 | It can be held in any orientation while shaken. |
-| `tapped` | only X ↔ Y (**Z stays in place**) | all 8 | 16 | The beacon must lie flat on the table to be tapped, so gravity is always on Z. Moving Z to another position would create a situation that cannot happen. Turning it around on the table (X ↔ Y, signs) is still realistic. |
-| `walking` | all 6 | all 8 | 48 | The beacon can be carried in any pocket or hand, in any orientation. |
-| `throwing` | all 6 | all 8 | 48 | The beacon can be held, thrown and caught in any orientation. |
+The values themselves are never changed, only where they sit, their sign and their order. All five classes receive all 48 orientations, because none of the activities depends on how the beacon is oriented. Time reversal is only used where the activity looks the same backwards:
+
+| Class | Axis permutations | Sign inversions | Time reversal | Variants | Reason |
+|---|---|---|---|---|---|
+| `static` | all 6 | all 8 | yes | 96 | The beacon can rest on any face; a still beacon looks the same backwards. |
+| `shaken` | all 6 | all 8 | yes | 96 | It can be held in any orientation; shaking back and forth looks the same backwards. |
+| `walking` | all 6 | all 8 | **no** | 48 | The beacon can be carried in any orientation. But each step has a sharp impact (heel strike) followed by a smoother phase; backwards, the impact would come at the end, which does not happen. |
+| `throwing` | all 6 | all 8 | **no** | 48 | The beacon can be held, thrown and caught in any orientation. But a throw is not symmetric in time (push up, free fall, sudden stop when caught); backwards it is not a real throw. |
+| `rotating` | all 6 | all 8 | yes | 96 | Rotation can start from any orientation and turn around any axis; backwards it is a rotation in the other direction. |
 
 Other decisions:
 
 | Decision | Why |
 |---|---|
 | Applied only to the **training** set | Validation and test must contain only real, recorded data. |
-| Applied **randomly, on the fly**: every time a window of an augmented class is shown to the network, it gets one of its allowed variants at random | Storing all the copies would make four classes 48× bigger but `tapped` only 16× bigger, and the network would be biased against `tapped`. On-the-fly keeps the five classes balanced while the network still sees every orientation over the epochs. |
+| Applied **randomly, on the fly**: every time a window is shown to the network, it gets one of its allowed variants at random | Storing all the copies would make the training set up to 96× bigger. On-the-fly uses no extra memory, and the network still sees every orientation over the epochs. |
 
-*Risk to watch:* `tapped` is the only class that never appears with gravity off the Z axis. The network could learn the shortcut "gravity not on Z ⇒ not tapped", which is true for our activities but is not something the network should rely on blindly. Conversely, if augmentation is not effective, the network may still depend on the orientations we recorded for the other classes. We check both in Step 6 by also evaluating the best model on a rotated copy of the test set.
+*Risk to watch:* if augmentation is not effective, the network may still depend on the orientations we recorded (a shortcut such as "gravity on this axis ⇒ walking"). We check this in Step 6 by also evaluating the best model on a rotated copy of the test set.
 
 ### Step 4 — Train the 16 models
 
@@ -194,8 +197,8 @@ Each model is evaluated **once** on the test set, which it has never seen. Repor
 - Per-class precision / recall / F1 table.
 - Training curves, with the early-stopping epoch marked.
 - A few misclassified windows plotted (X/Y/Z), to understand *why* it fails.
-- Robustness check: accuracy on the test set after applying the 48 orientation variants (see the risk in Step 3). A drop for `tapped` is expected, because most of those variants move Z, which never happens to a tapped beacon.
-- 2–3 sentences of interpretation. We expect `tapped` to be the hardest class: a tap lasts tens of milliseconds and we only sample every 100 ms, so many taps fall between two packets and the window can look like `static`. We also expect `throwing` to do badly with WS = 5: one throw-and-catch lasts a little over half a second (5–6 samples), so a 0.5 s window does not even contain one full throw and can look like a piece of `shaken`. From WS = 15 on, every window holds two or more throws and the rhythm becomes visible.
+- Robustness check: accuracy on the test set after applying the 48 orientation variants (see the risk in Step 3). Since every class is trained with all 48 orientations, the accuracy should barely change.
+- 2–3 sentences of interpretation. We expect `throwing` to do badly with WS = 5: one throw-and-catch lasts a little over half a second (5–6 samples), so a 0.5 s window does not even contain one full throw and can look like a piece of `shaken`. From WS = 15 on, every window holds two or more throws and the rhythm becomes visible.
 
 ### Step 7 — (Optional) Real-time inference
 
@@ -236,7 +239,7 @@ results/                     created by the scripts: models, tables, figures
 ## 6. Checklist
 
 - [x] First recording in `data/` (walking missing)
-- [ ] Final recording, including `walking`
+- [ ] Final recording, including `walking` and `rotating`
 - [x] Step 0 — data inspected, column and label names confirmed (first recording)
 - [ ] Step 1–3 — trimming, split, windows and augmentation implemented and checked (class counts per set printed)
 - [ ] Step 4 — 16 models trained
@@ -249,9 +252,8 @@ results/                     created by the scripts: models, tables, figures
 
 | Risk | What we do about it |
 |---|---|
-| `tapped` cannot be told apart (taps fall between samples) | Visible in the confusion matrix; larger WS should help. If it stays bad, discuss it in the report as a sampling-rate limitation. |
 | Accuracy close to 100 % | Suspicious. Re-check that no window crosses the train/val/test boundaries. |
-| Model depends on the beacon's orientation | All classes augmented (`tapped` with Z fixed); rotated-test check in Step 6. |
+| Model depends on the beacon's orientation | All classes augmented with the 48 orientations; rotated-test check in Step 6. |
 | Lost packets make the real sampling period irregular | Gaps measured in Step 0; windows with large gaps discarded. |
 | 10 s is not enough to remove a slow hand-over | Check the Step 0 plots around each change of label; the trim length is one setting in `config.py`. |
 | Few windows for WS = 60 (6 s): each window needs 60 samples without a lost-packet gap, and short segments give few or none | Stride 1 maximizes the number of windows; early stopping limits overfitting. The Step 0 window counts show whether every set still has enough windows. |

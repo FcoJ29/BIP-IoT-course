@@ -2,7 +2,7 @@
 
 Mini-project 3 of the BIP IoT course. A Blue Charm BC021 beacon broadcasts its acceleration over Bluetooth Low Energy; we sniff those packets with an Ubertooth One and train a small neural network that recognizes five activities:
 
-**`static` · `shaken` · `tapped` · `walking` · `throwing`**
+**`static` · `shaken` · `walking` · `throwing` · `rotating`**
 
 This repository covers the machine-learning part: from the dataset CSV to trained models, test results and (optionally) a live demo. How the data is captured and decoded is described in the Team Guide PDF in this folder.
 
@@ -57,8 +57,8 @@ Imagine the beacon lying still on the desk: gravity shows up as about 1000 mg on
 
 Instead we **create them from the data we have**: we reorder the three axes (6 ways) and flip their signs (8 ways), giving 48 orientations of the same recording. The numbers themselves are untouched. This is called **data augmentation**.
 
-- `static`, `shaken`, `walking` and `throwing` get all 48 orientations: the beacon can be in any position.
-- `tapped` gets a reduced set of 16: to be tapped, the beacon lies flat on the table, so gravity is always on the Z axis. We may swap X and Y and flip signs (the beacon turned around on the table), but Z never changes place.
+- All five classes get all 48 orientations: in every activity the beacon can be held in any position.
+- `static`, `shaken` and `rotating` can also be **played backwards** (last reading first): a still, shaken or rotated beacon looks the same in reverse. `walking` and `throwing` cannot: a step or a throw played backwards is not a real step or throw (for example, the sudden stop when the beacon is caught would come before it is thrown).
 - It is applied only to the training set. Validation and test contain only real recordings.
 
 ### The two types of model
@@ -84,8 +84,8 @@ Early stopping watches the validation error after every epoch. When it has not i
 | Metric | Question it answers |
 |---|---|
 | **Accuracy** | Out of all windows, how many were classified correctly? |
-| **Precision** (per class) | When the model says "tapped", how often is it right? |
-| **Recall** (per class) | Out of all real "tapped" windows, how many did it find? |
+| **Precision** (per class) | When the model says "throwing", how often is it right? |
+| **Recall** (per class) | Out of all real "throwing" windows, how many did it find? |
 | **F1** (per class) | A single number combining precision and recall |
 | **Macro F1** | The average F1 over the five classes. Our main number for ranking models. |
 | **Confusion matrix** | A 5 × 5 table: rows are the real activity, columns are what the model answered. The diagonal holds the correct answers; everything off the diagonal shows which activity is mistaken for which. |
@@ -111,7 +111,7 @@ Early stopping watches the validation error after every epoch. When it has not i
 - **Drops corrupted packets.** Radio packets are sometimes damaged in the air. Every BLE packet ends with a checksum (CRC); packets whose checksum is wrong are thrown away. In the first recording this removed 4.5 % of the packets, including impossible readings such as 32 767 mg.
 - **Gives each packet a precise time.** `systime` in the log only counts whole seconds; the script adds up the `delta_t` of each packet (time since the previous one, in ms) to get times to the millisecond.
 
-The first recording calls throwing `jumping`; `src/config.py` renames it when loading (`LABEL_ALIASES`).
+The first recording calls throwing `jumping`; `src/config.py` renames it when loading (`LABEL_ALIASES`). It also contains `tapped`, a class we removed (taps are too short for our sampling rate); those rows are dropped when loading (`DROP_LABELS`).
 
 ## How to run it
 
@@ -151,7 +151,7 @@ The best model is the one with the highest macro F1 on the **validation** set. I
 ### How to read the results
 
 - Look at the confusion matrix first. A strong diagonal means the model works. A large number off the diagonal tells you which two activities are being confused.
-- `tapped` is expected to be the hardest: a tap lasts a few tens of milliseconds and we only get a reading every 100 ms, so many taps are simply not captured. `throwing` (thrown in the air and caught, a little over half a second per throw) is expected to do badly with WS = 5: a 0.5 s window does not even hold one complete throw.
+- `throwing` (thrown in the air and caught, a little over half a second per throw) is expected to do badly with WS = 5: a 0.5 s window does not even hold one complete throw.
 - An accuracy of almost 100 % is a warning sign, not a success. Check that the three sets are really separate.
 - When two models score about the same, prefer the smaller and faster one.
 
@@ -233,7 +233,6 @@ results/                generated tables, figures and models
 |---|---|---|
 | Label not recognized | Label spelled differently in the CSV | Check the label names in `src/config.py` |
 | Accuracy near 100 % | Windows shared between sets | Check the split is done before windowing |
-| `tapped` confused with everything | Taps fall between samples | Try the larger window sizes; discuss it in the report |
 | A class has 0 windows in a set | Too many lost packets in that part of the recording | Check `results/inspection/`; record again closer to the Ubertooth |
 | Validation score much higher than test | Validation and test contain different situations (e.g. different beacon faces) | Look at which windows fail in `results/best/misclassified.png` |
 | Live script prints nothing | Wrong MAC, or beacon not advertising | Check the filter in Wireshark first (Step 3 of the Team Guide) |

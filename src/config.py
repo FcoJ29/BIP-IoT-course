@@ -28,10 +28,14 @@ SESSION_COL = "session"
 
 # The five classes. Labels in the CSV are compared in lower case without spaces,
 # so "Static " also matches "static". The order fixes the class numbers 0..4.
-LABELS = ["static", "shaken", "tapped", "walking", "throwing"]
+LABELS = ["static", "shaken", "walking", "throwing", "rotating"]
 
 # Labels recorded under an older name. The first recordings call throwing 'jumping'.
 LABEL_ALIASES = {"jumping": "throwing"}
+
+# Labels that exist in older recordings but are no longer used; their rows are dropped.
+# 'tapped' was removed: at our sampling rate most taps are not captured, so it looked like 'static'.
+DROP_LABELS = ["tapped"]
 
 SAMPLE_PERIOD_S = 0.1  # the beacon advertises every 100 ms
 
@@ -52,17 +56,20 @@ MAX_GAP_S = 0.3      # windows with a hole longer than this (lost packets) are d
 
 # ----------------------------------------------------------------------------
 # Augmentation (Step 3) — what each class is allowed to receive
+# Orientation:
 #   "all"    : 6 axis orders x 8 sign combinations = 48 variants
-#   "xy"     : X<->Y swap only (Z stays) x 8 sign combinations = 16 variants
-#   "none"   : no augmentation
+#   "none"   : no orientation change
 # ----------------------------------------------------------------------------
 AUGMENT = {
     "static": "all",
     "shaken": "all",
-    "tapped": "xy",
     "walking": "all",
     "throwing": "all",
+    "rotating": "all",
 }
+# Time reversal: the window is played backwards (last sample first). Only for
+# activities that look physically the same backwards; walking and throwing do not.
+REVERSIBLE = ["static", "shaken", "rotating"]
 
 # ----------------------------------------------------------------------------
 # Models and training (Step 4)

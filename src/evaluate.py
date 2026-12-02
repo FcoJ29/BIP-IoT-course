@@ -228,9 +228,8 @@ def best_report(ckpt, test, proba, out_dir):
     for lab in C.LABELS:
         r = rob[f"recall_{lab}"]
         lines.append(f"    {lab:8s} original {r.iloc[0]:.3f}   mean {r.mean():.3f}   min {r.min():.3f}")
-    lines.append("  A large drop for a class means the model relies on the orientation of the beacon for it. "
-                 "A drop for tapped is expected:\n  it is only trained with Z in place (beacon flat on the table), "
-                 "and most of the 48 orientations move Z.")
+    lines.append("  All classes are trained with the 48 orientations, so the scores should barely change.\n"
+                 "  A large drop for a class means the model still relies on the orientation of the beacon for it.")
     text = "\n".join(lines)
     (out_dir / "classification_report.txt").write_text(text + "\n")
     print("\n" + text)
