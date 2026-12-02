@@ -5,6 +5,7 @@
 Options let you train only some of them, e.g.  --ws 15 --arch gru --hidden 64
 For every model it saves, in results/models/<name>.pt: the weights of the best
 epoch, the training and validation loss of every epoch and the stopping epoch.
+The validation set is used in VAL_ROTATIONS fixed random orientations (config.py).
 """
 import argparse
 import copy
@@ -19,7 +20,7 @@ import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as C  # noqa: E402
-from augment import OnTheFlyAugmenter  # noqa: E402
+from augment import OnTheFlyAugmenter, rotated_validation  # noqa: E402
 from data import fill_value, macro_f1, make_windows, prepare, window_counts  # noqa: E402
 from models import build_model, count_parameters, get_device  # noqa: E402
 
@@ -137,6 +138,8 @@ def main():
         if min(len(w[s]["y"]) for s in C.SPLITS) == 0:
             print(f"  WARNING: a set has no windows for WS={ws}; skipping")
             continue
+        # Validation in VAL_ROTATIONS fixed random orientations (early stopping is judged on these)
+        w["val"]["X"], w["val"]["y"] = rotated_validation(w["val"]["X"], w["val"]["y"], fill_mg / C.SCALE_MG)
         data = {s: (torch.tensor(w[s]["X"], device=device), torch.tensor(w[s]["y"], device=device))
                 for s in ("train", "val")}
         for arch in args.arch:

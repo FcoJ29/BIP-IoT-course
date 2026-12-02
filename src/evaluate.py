@@ -6,7 +6,8 @@ Outputs:
   results/summary.csv, results/comparison.png       (all models, Step 5)
   results/best/...                                  (best model, Step 6)
 
-The best model is the one with the highest selection score on the VALIDATION set:
+The best model is the one with the highest selection score on the VALIDATION set,
+seen in VAL_ROTATIONS fixed random orientations (as for early stopping):
 the mean over the 5 classes of log(F1 + 0.2), where a class with no validation
 windows counts as F1 = 0 (see config.SELECTION_OFFSET). Ties: fewer parameters.
 The test set is only used to report its scores.
@@ -29,7 +30,7 @@ from sklearn.metrics import (accuracy_score, classification_report, confusion_ma
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as C  # noqa: E402
-from augment import all_48, random_rotations, rotate_windows  # noqa: E402
+from augment import all_48, random_rotations, rotate_windows, rotated_validation  # noqa: E402
 from data import AXIS_COLORS, f1_per_class, macro_f1, make_windows, prepare, selection_score  # noqa: E402
 from models import build_model  # noqa: E402
 
@@ -222,7 +223,8 @@ def best_report(ckpt, val_score, test, proba, out_dir):
         f"Best model: {ckpt['name']}  (architecture {ckpt['arch'].upper()}, {ckpt['hidden']} hidden nodes, "
         f"window {ckpt['ws']} samples = {ckpt['ws'] * C.SAMPLE_PERIOD_S:.1f} s)",
         f"Chosen by: validation score = mean over the 5 classes of log(F1 + {C.SELECTION_OFFSET:g}) = "
-        f"{val_score:.3f} (a class with no validation windows counts as F1 = 0)",
+        f"{val_score:.3f} (a class with no validation windows counts as F1 = 0;\n"
+        f"  validation seen in {C.VAL_ROTATIONS} random orientations, as for early stopping)",
         f"Parameters: {ckpt['n_params']}",
         f"Training: best epoch {ckpt['best_epoch']}, stopped at epoch {ckpt['stopped_epoch']}",
         "",
@@ -269,7 +271,9 @@ def main():
     for ck in ckpts:
         model = load_model(ck)
         val, test = windows[ck["ws"]]["val"], windows[ck["ws"]]["test"]
-        val_f1 = f1_per_class(val["y"], predict(model, val["X"]).argmax(1))
+        Xv, yv = rotated_validation(val["X"], val["y"], np.asarray(ck["fill_mg"]) / C.SCALE_MG)
+        pv = predict(model, Xv).argmax(1)
+        val_f1 = f1_per_class(yv, pv)
         proba = predict(model, test["X"])
         probas[ck["name"]] = proba
         pred = proba.argmax(1)
@@ -278,7 +282,7 @@ def main():
         test_f1 = f1_per_class(test["y"], pred)
         row = {"name": ck["name"], "arch": ck["arch"], "hidden": ck["hidden"], "ws": ck["ws"],
                "val_score": selection_score(val_f1),
-               "val_macro_f1": ck["val_macro_f1"],
+               "val_macro_f1": macro_f1(yv, pv),
                "test_accuracy": accuracy_score(test["y"], pred),
                "test_macro_f1": macro_f1(test["y"], pred)}
         for i, lab in enumerate(C.LABELS):

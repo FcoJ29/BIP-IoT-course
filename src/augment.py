@@ -100,6 +100,18 @@ class OnTheFlyAugmenter:
         return torch.where(flip[:, None, None], x.flip(1), x)
 
 
+def rotated_validation(X: np.ndarray, y: np.ndarray, fill_g) -> tuple[np.ndarray, np.ndarray]:
+    """VAL_ROTATIONS copies of the validation windows, each window in a fixed random
+    orientation (same kind as in training, no time reversal). Always the same for the
+    same data (fixed seed), so every epoch and every model is judged on the same set."""
+    gen = torch.Generator().manual_seed(C.VAL_ROTATION_SEED)
+    aug = OnTheFlyAugmenter("cpu", fill_g, gen)
+    aug.reversible[:] = False
+    Xt, yt = torch.tensor(X), torch.tensor(y)
+    copies = [aug(Xt, yt).numpy() for _ in range(C.VAL_ROTATIONS)] if len(y) else [X]
+    return np.concatenate(copies), np.tile(y, len(copies))
+
+
 if __name__ == "__main__":
     # Quick self-check
     for rule in ("all", "none"):

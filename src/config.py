@@ -78,6 +78,12 @@ AUGMENT = {
 # After the axis variant, turn the window by a random 3D rotation (any angle), so that
 # tilted positions are covered too (classes with rule "all" only).
 RANDOM_ROTATION = True
+# The validation set is also seen in random orientations, so that early stopping and the
+# choice of the best model do not favour models that happen to suit the orientation the
+# beacon had while recording: VAL_ROTATIONS copies of every validation window, each in a
+# fixed random orientation (axis variant + 3D rotation, as in training; no time reversal).
+VAL_ROTATIONS = 8
+VAL_ROTATION_SEED = 123
 # Time reversal: the window is played backwards (last sample first). Only for
 # activities that look physically the same backwards; walking and throwing do not.
 REVERSIBLE = ["static", "shaken", "rotating"]
