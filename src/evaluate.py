@@ -6,8 +6,10 @@ Outputs:
   results/summary.csv, results/comparison.png       (all models, Step 5)
   results/best/...                                  (best model, Step 6)
 
-The best model is chosen by its macro F1 on the VALIDATION set (ties: fewer
-parameters). The test set is only used to report its score.
+The best model is the one with the highest selection score on the VALIDATION set:
+the mean over the 5 classes of log(F1 + 0.2), where a class with no validation
+windows counts as F1 = 0 (see config.SELECTION_OFFSET). Ties: fewer parameters.
+The test set is only used to report its scores.
 """
 import argparse
 import sys
@@ -28,7 +30,7 @@ from sklearn.metrics import (accuracy_score, classification_report, confusion_ma
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as C  # noqa: E402
 from augment import all_48, random_rotations, rotate_windows  # noqa: E402
-from data import AXIS_COLORS, macro_f1, make_windows, prepare  # noqa: E402
+from data import AXIS_COLORS, f1_per_class, macro_f1, make_windows, prepare, selection_score  # noqa: E402
 from models import build_model  # noqa: E402
 
 SERIES = ["#257de0", "#f47230"]   # categorical slots 1-2
@@ -91,7 +93,8 @@ def comparison_chart(summary, best_name, path):
     ax.set_xticks(x, labels, rotation=35, ha="right", fontsize=8)
     ax.set_ylim(0, 1.08)
     ax.set_ylabel("score on the test set")
-    ax.set_title(f"{len(s)} models on the test set (★ = best macro F1 on validation; number = test macro F1)",
+    ax.set_title(f"{len(s)} models on the test set (★ = best validation score, mean log(F1 + "
+                 f"{C.SELECTION_OFFSET:g}); number = test macro F1)",
                  loc="left", fontsize=10)
     ax.legend(frameon=False, ncol=2, loc="upper left", bbox_to_anchor=(0, 1.0))
     style(ax)
@@ -197,7 +200,7 @@ def robustness(model, test):
     return pd.DataFrame(rows)
 
 
-def best_report(ckpt, test, proba, out_dir):
+def best_report(ckpt, val_score, test, proba, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     model = load_model(ckpt)
     y, pred = test["y"], proba.argmax(1)
@@ -214,7 +217,8 @@ def best_report(ckpt, test, proba, out_dir):
     lines = [
         f"Best model: {ckpt['name']}  (architecture {ckpt['arch'].upper()}, {ckpt['hidden']} hidden nodes, "
         f"window {ckpt['ws']} samples = {ckpt['ws'] * C.SAMPLE_PERIOD_S:.1f} s)",
-        f"Chosen by: macro F1 on the validation set = {ckpt['val_macro_f1']:.3f}",
+        f"Chosen by: validation score = mean over the 5 classes of log(F1 + {C.SELECTION_OFFSET:g}) = "
+        f"{val_score:.3f} (a class with no validation windows counts as F1 = 0)",
         f"Parameters: {ckpt['n_params']}",
         f"Training: best epoch {ckpt['best_epoch']}, stopped at epoch {ckpt['stopped_epoch']}",
         "",
@@ -260,16 +264,23 @@ def main():
     rows, probas = [], {}
     for ck in ckpts:
         model = load_model(ck)
-        test = windows[ck["ws"]]["test"]
+        val, test = windows[ck["ws"]]["val"], windows[ck["ws"]]["test"]
+        val_f1 = f1_per_class(val["y"], predict(model, val["X"]).argmax(1))
         proba = predict(model, test["X"])
         probas[ck["name"]] = proba
         pred = proba.argmax(1)
         prec, rec, _, _ = precision_recall_fscore_support(test["y"], pred, labels=range(len(C.LABELS)),
                                                           zero_division=0)
+        test_f1 = f1_per_class(test["y"], pred)
         row = {"name": ck["name"], "arch": ck["arch"], "hidden": ck["hidden"], "ws": ck["ws"],
+               "val_score": selection_score(val_f1),
                "val_macro_f1": ck["val_macro_f1"],
                "test_accuracy": accuracy_score(test["y"], pred),
                "test_macro_f1": macro_f1(test["y"], pred)}
+        for i, lab in enumerate(C.LABELS):
+            row[f"val_f1_{lab}"] = val_f1[i]
+        for i, lab in enumerate(C.LABELS):
+            row[f"test_f1_{lab}"] = test_f1[i]
         for i, lab in enumerate(C.LABELS):
             row[f"precision_{lab}"] = prec[i]
             row[f"recall_{lab}"] = rec[i]
@@ -282,20 +293,21 @@ def main():
     summary = pd.DataFrame(rows)
     summary["arch_order"] = summary.arch.map({a: i for i, a in enumerate(C.ARCHITECTURES)})
     summary = summary.sort_values(["ws", "arch_order", "hidden"]).drop(columns="arch_order")
-    best_name = summary.sort_values(["val_macro_f1", "n_params"], ascending=[False, True]).iloc[0]["name"]
+    best_name = summary.sort_values(["val_score", "n_params"], ascending=[False, True]).iloc[0]["name"]
     summary.insert(1, "best", summary.name == best_name)
 
     C.RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     summary.to_csv(C.RESULTS_DIR / "summary.csv", index=False)
     comparison_chart(summary, best_name, C.RESULTS_DIR / "comparison.png")
-    cols = ["name", "best", "val_macro_f1", "test_accuracy", "test_macro_f1", "n_params", "ms_per_window",
-            "best_epoch"]
+    cols = ["name", "best", "val_score", "val_macro_f1", "test_accuracy", "test_macro_f1", "n_params",
+            "ms_per_window", "best_epoch"]
     print("=== All models (test set) ===")
     print(summary[cols].round(4).to_string(index=False))
     print(f"\nSaved {C.RESULTS_DIR / 'summary.csv'} and {C.RESULTS_DIR / 'comparison.png'}")
 
     best = next(c for c in ckpts if c["name"] == best_name)
-    best_report(best, windows[best["ws"]]["test"], probas[best_name], C.BEST_DIR)
+    best_score = summary.loc[summary.name == best_name, "val_score"].iloc[0]
+    best_report(best, best_score, windows[best["ws"]]["test"], probas[best_name], C.BEST_DIR)
     (C.BEST_DIR / "best_model.txt").write_text(best_name + "\n")
     print(f"\nBest-model figures saved in {C.BEST_DIR}")
 

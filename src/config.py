@@ -87,6 +87,12 @@ MAX_EPOCHS = 200
 PATIENCE = 15        # early stopping: epochs without validation improvement
 SEED = 42
 
+# Choosing the best model (src/evaluate.py): highest mean over the 5 classes of
+# log(F1 + SELECTION_OFFSET) on the validation set. A class with no validation windows
+# counts as F1 = 0, i.e. log(SELECTION_OFFSET). The log punishes a class near F1 = 0 much
+# more than it rewards a class going from 0.9 to 1.0, so balanced models win.
+SELECTION_OFFSET = 0.2
+
 
 def model_name(arch: str, hidden: int, ws: int) -> str:
     """Short, unique name of one of the 16 models, e.g. 'gru_h64_ws15'."""

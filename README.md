@@ -91,7 +91,7 @@ Early stopping watches the validation error after every epoch. When it has not i
 | **Precision** (per class) | When the model says "throwing", how often is it right? |
 | **Recall** (per class) | Out of all real "throwing" windows, how many did it find? |
 | **F1** (per class) | A single number combining precision and recall |
-| **Macro F1** | The average F1 over the five classes. Our main number for ranking models. |
+| **Macro F1** | The average F1 over the five classes. Our main number for comparing models on the test set. |
 | **Confusion matrix** | A 5 × 5 table: rows are the real activity, columns are what the model answered. The diagonal holds the correct answers; everything off the diagonal shows which activity is mistaken for which. |
 
 ## Requirements
@@ -141,7 +141,7 @@ python src/evaluate.py
 |---|---|
 | `results/inspection/` | Step 0: plots of the recording (trimmed parts and the three sets shaded), one plot per activity, segment and count tables |
 | `results/training_log.csv` | One row per model: stopping epoch, best validation loss and macro F1, training time |
-| `results/summary.csv` | One row per model: accuracy, macro F1, per-class precision and recall, number of parameters, inference time |
+| `results/summary.csv` | One row per model: validation score, accuracy, macro F1, per-class F1 (validation and test), per-class precision and recall, number of parameters, inference time. An empty F1 cell means the class has no windows in that set |
 | `results/comparison.png` | Bar chart comparing the 16 models |
 | `results/models/` | The trained weights of each model, with its training curves |
 | `results/best/confusion_matrix.png` | Confusion matrix of the best model (counts and percentages) |
@@ -150,7 +150,7 @@ python src/evaluate.py
 | `results/best/misclassified.png` | Examples of windows the model got wrong |
 | `results/best/robustness.csv` | Accuracy of the best model on the test set turned into the 48 axis orientations and 48 random rotations |
 
-The best model is the one with the highest macro F1 on the **validation** set. Its test results are then reported.
+The best model is the one with the highest **validation score**: the average over the five classes of log(F1 + 0.2), using each class's F1 on the **validation** set. The logarithm makes a class with F1 near 0 cost much more than a nearly perfect class gains, so the winner is the model that recognizes all five activities best, not the one that is perfect on a few. A class with no validation windows (for example `throwing` with a long window) counts as F1 = 0. Ties go to the smaller model. Its test results are then reported.
 
 ### How to read the results
 

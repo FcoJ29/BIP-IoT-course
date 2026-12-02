@@ -44,7 +44,8 @@ Deliverables: a table comparing 16 trained models on the test set, a detailed an
 - With only the 48 axis swaps/flips, `static` resting tilted was always called `walking`. **Decision:** random 3D rotations added (Step 3). `static` recall on the test set went from about 50 % to 95–100 %. `rotating` is recognized almost perfectly (recall 0.88–1.00).
 - `walking` is the weakest class (recall 0.2–0.7), mostly mistaken for `shaken`. The walking got more intense towards the end of the recording (the variation of the acceleration grows from about 0.12 g in the training part to 0.21 g in the test part), so the test windows look more like shaking.
 - Validation and test scores often disagree (validation macro F1 0.53–0.83, test 0.52–0.72), because the three sets cover different minutes of each activity and the activities change over time. More recordings (several sessions per activity) would make the choice of the best model more reliable.
-- The current best model (MLP, 32 nodes, WS = 60; test accuracy 0.93, macro F1 0.71) is not comparable with the others: at WS = 60 the test set has no `throwing` windows and only 2 `shaken` windows. The results in `results/` are kept as a reference until `throwing` is recorded again.
+- Choosing the best model by validation macro F1 picked an MLP with WS = 60 (test accuracy 0.93, macro F1 0.71) that looked good only because it was scored on easy classes: at WS = 60 there are no `throwing` windows at all and only 2 test `shaken` windows, and its test F1 was about 0 for both. **Decision:** the best model is now chosen with a score that rewards balance across all 5 classes and counts a missing class as a failure (Step 5).
+- With that rule the best model is the MLP with 32 nodes and WS = 5 (677 parameters): test accuracy 0.77, macro F1 0.67, F1 per class `static` 0.94, `shaken` 0.27, `walking` 0.60, `throwing` 0.64, `rotating` 0.88. It is the only kind of model that recognizes all five activities. `shaken` stays the hardest class with any rule, because test `walking` windows look like shaking. The results in `results/` are kept as a reference until `throwing` is recorded again.
 
 ## 3. Pipeline overview
 
@@ -197,11 +198,21 @@ Each model is evaluated **once** on the test set, which it has never seen. Repor
 |---|---|
 | Accuracy | Fraction of windows classified correctly |
 | Macro F1 | Average of the per-class F1 scores; penalizes a model that is good on some classes and bad on others |
+| Per-class F1, on validation and on test | How well each activity is recognized; the validation values are the ones used to choose the best model |
+| Validation score | The number used to choose the best model (see below) |
 | Per-class precision and recall | Which classes are the problem |
 | Number of parameters | Model size |
 | Inference time per window | Whether it is fast enough for real time |
 
-**The "best model" is chosen by its macro F1 on the validation set, not on the test set.** If we picked the winner by looking at test results, the test set would no longer be an unbiased exam.
+**The "best model" is chosen by its score on the validation set, not on the test set.** If we picked the winner by looking at test results, the test set would no longer be an unbiased exam.
+
+**The score that chooses the best model** is the average over the 5 classes of log(F1 + 0.2), with each class's F1 measured on the validation set. Ties go to the model with fewer parameters.
+
+- **Why a logarithm:** it rewards balance. Raising one class from F1 = 0.9 to 1.0 adds little, but a class near F1 = 0 costs a lot. A model that recognizes all five activities reasonably beats one that is perfect on three and useless on two, even if their macro F1 is the same.
+- **Why + 0.2:** log(0) is minus infinity, so without the offset a single class with F1 = 0 would rule a model out completely. With it, F1 = 0 costs log(0.2) ≈ −1.6.
+- **A class with no validation windows counts as F1 = 0**, i.e. log(0.2). Otherwise a window size too long for a class (e.g. `throwing` with gaps at WS = 60) would get an easier exam with fewer classes. A model that cannot be checked on an activity cannot be trusted with it live.
+
+The rule is set in `src/config.py` (`SELECTION_OFFSET`) and applied in `src/evaluate.py`.
 
 ### Step 6 — Detailed report of the best model
 
