@@ -1,9 +1,5 @@
 """Data augmentation (Step 3): orientation changes and time reversal.
 
-A window has 4 channels per sample: X, Y, Z (in g) and dt (time since the
-previous packet, in s). Augmentation only changes X, Y, Z and the order of the
-samples; dt is never changed, only kept in step with the samples.
-
 Orientation, for the classes with rule "all" in config.AUGMENT:
   1. one of the 48 axis variants: a 3x3 matrix with exactly one +1 or -1 per row
      and column, which reorders the axes and flips their signs;
@@ -61,18 +57,8 @@ def random_rotations(n: int, device="cpu", generator: torch.Generator | None = N
 
 
 def rotate_windows(X: np.ndarray, m: np.ndarray) -> np.ndarray:
-    """Apply one 3x3 matrix to the X, Y, Z channels of windows [N, WS, 4]; dt unchanged."""
-    out = X.copy()
-    out[..., :3] = X[..., :3] @ m
-    return out
-
-
-def reverse_windows(x: torch.Tensor) -> torch.Tensor:
-    """Play windows [B, WS, 4] backwards. dt is kept consistent: the reversed window's
-    dt[i] is the gap between its samples i-1 and i, and its first dt is 0."""
-    xyz = x[..., :3].flip(1)
-    dt = torch.roll(x[..., 3:].flip(1), shifts=1, dims=1)   # [0, dt_n-1, ..., dt_1]
-    return torch.cat([xyz, dt], dim=2)
+    """Apply one 3x3 matrix to windows [N, WS, 3]."""
+    return X @ m
 
 
 class OnTheFlyAugmenter:
@@ -93,16 +79,16 @@ class OnTheFlyAugmenter:
         self.generator = generator
 
     def __call__(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        """x: [B, WS, 4], y: [B]  ->  augmented x, same shape."""
+        """x: [B, WS, 3], y: [B]  ->  augmented x, same shape."""
         g, dev = self.generator, x.device
         k = (torch.rand(len(y), device=dev, generator=g) * self.count[y]).long()
         m = self.table[y, k]                                      # axis variant [B, 3, 3]
         rot = random_rotations(len(y), dev, g)
         m = torch.where(self.rotate[y][:, None, None], torch.bmm(m, rot), m)
-        x = torch.cat([torch.bmm(x[..., :3], m), x[..., 3:]], dim=2)
+        x = torch.bmm(x, m)
         # Time reversal: half of the windows of reversible classes are played backwards
         flip = self.reversible[y] & (torch.rand(len(y), device=dev, generator=g) < 0.5)
-        return torch.where(flip[:, None, None], reverse_windows(x), x)
+        return torch.where(flip[:, None, None], x.flip(1), x)
 
 
 if __name__ == "__main__":
@@ -116,21 +102,18 @@ if __name__ == "__main__":
     assert torch.allclose(torch.linalg.det(r), torch.ones(1000), atol=1e-5)
     print("random rotations: orthonormal, determinant 1")
 
-    # Magnitude and dt must survive augmentation; reversal must only touch reversible classes
+    # Magnitudes must survive augmentation; reversal must only touch reversible classes
     gen = torch.Generator().manual_seed(0)
     aug = OnTheFlyAugmenter("cpu", gen)
     n = 5000
-    xyz = torch.randn(n, 6, 3)
-    dt = torch.cat([torch.zeros(n, 1, 1), torch.rand(n, 5, 1)], 1)
-    x = torch.cat([xyz, dt], 2)
+    x = torch.randn(n, 6, 3) * torch.arange(1, 7).view(1, 6, 1)   # sample i has a larger size than i-1
     y = torch.arange(n) % len(C.LABELS)
     out = aug(x, y)
-    assert torch.allclose(out[..., :3].norm(dim=2).sort(1).values, xyz.norm(dim=2).sort(1).values, atol=1e-4)
-    rev = ~torch.isclose(out[:, 1, 3], dt[:, 1, 0])           # dt order changed -> reversed
+    mag_in, mag_out = x.norm(dim=2), out.norm(dim=2)
+    rev = torch.isclose(mag_out, mag_in.flip(1), atol=1e-4).all(1) & ~torch.isclose(mag_out, mag_in, atol=1e-4).all(1)
+    assert torch.allclose(mag_out.sort(1).values, mag_in.sort(1).values, atol=1e-4)
     for i, lab in enumerate(C.LABELS):
         sel = y == i
         print(f"{lab:9s} reversed in {rev[sel].float().mean() * 100:4.1f} % of windows")
         assert rev[sel].any().item() == (lab in C.REVERSIBLE)
-    back = reverse_windows(reverse_windows(x))
-    assert torch.allclose(back, x), "reversing twice must give the original window"
-    print("magnitudes and dt preserved; double reversal is the identity")
+    print("magnitudes preserved")

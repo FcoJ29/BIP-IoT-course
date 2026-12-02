@@ -56,7 +56,7 @@ def time_per_window_ms(model, ws, reps=300):
     """Average time to classify ONE window on the CPU with one thread (like a live demo)."""
     threads = torch.get_num_threads()
     torch.set_num_threads(1)
-    x = torch.zeros(1, ws, C.N_FEATURES)
+    x = torch.zeros(1, ws, 3)
     for _ in range(20):
         model(x)
     t0 = time.perf_counter()
@@ -158,9 +158,8 @@ def misclassified_figure(test, proba, path, n_max=8, seed=C.SEED):
     rows = int(np.ceil(len(pick) / cols))
     fig, axes = plt.subplots(rows, cols, figsize=(11, 2.6 * rows), squeeze=False)
     for ax, i in zip(axes.flat, pick):
-        win = test["X"][i, :, :3] * C.SCALE_MG
-        t = (np.cumsum(test["X"][i, :, 3]) if test["X"].shape[2] > 3      # real time of each packet
-             else np.arange(len(win)) * C.SAMPLE_PERIOD_S)
+        win = test["X"][i] * C.SCALE_MG
+        t = test["times"][i]                       # real time of each received packet
         for a in range(3):
             ax.plot(t, win[:, a], lw=1.5, marker="o", ms=3, color=AXIS_COLORS[a], label="XYZ"[a])
         ax.set_title(f"real: {C.LABELS[test['y'][i]]}  →  predicted: {C.LABELS[pred[i]]} "

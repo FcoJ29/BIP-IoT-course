@@ -43,7 +43,6 @@ Deliverables: a table comparing 16 trained models on the test set, a detailed an
 - The second recording (`walking`, `rotating`, recorded as `rolling`) loses far fewer packets: a gap over 0.3 s in 10–21 % of steps, against 26 % for `shaken` and 50 % for `throwing` in the first one.
 - With only the 48 axis swaps/flips, `static` resting tilted was always called `walking`. **Decision:** random 3D rotations added (Step 3). `static` recall on the test set went from about 50 % to 90–100 %. `rotating` is recognized almost perfectly (recall 0.92–1.00).
 - `walking` is the weakest class (recall 0.3–0.7), mostly mistaken for `shaken`. The walking got more intense towards the end of the recording (the variation of the acceleration grows from about 0.12 g in the training part to 0.21 g in the test part), so the test windows look more like shaking.
-- **dt and packet loss.** Models trained with dt (Step 2) use it as a shortcut. If dt is replaced by a constant in the test set, recall falls from about 0.6 to 0.1–0.3 for `shaken` and `walking`, and for `throwing` at WS = 5 from 0.56 to 0. Trained without dt (`FEATURES = ["x", "y", "z"]` in `src/config.py`), the 16 models score the same on average (test macro F1 0.64 without dt, 0.63 with it), so dt adds no accuracy. Open decision: keep dt or not.
 - Validation and test scores still disagree (e.g. the model chosen on validation is one of the weakest on test), because the three sets cover different minutes of each activity and the activities change over time. More recordings (several sessions per activity) would make the choice of the best model more reliable.
 
 ## 3. Pipeline overview
@@ -120,12 +119,10 @@ A model does not classify one sample; it classifies a **window** of `WS` consecu
 
 | WS | Duration without lost packets | Input shape |
 |---|---|---|
-| 5 | 0.5 s | 5 × 4 |
-| 15 | 1.5 s | 15 × 4 |
-| 30 | 3.0 s | 30 × 4 |
-| 60 | 6.0 s | 60 × 4 |
-
-Each sample has **4 inputs**: X, Y, Z and **dt**, the time since the previous packet of the window, in seconds (0 for the first sample). Without lost packets dt is about 0.1; after a lost packet it is 0.2, 0.3, … So the network knows where packets are missing and how much time a window really covers.
+| 5 | 0.5 s | 5 × 3 |
+| 15 | 1.5 s | 15 × 3 |
+| 30 | 3.0 s | 30 × 3 |
+| 60 | 6.0 s | 60 × 3 |
 
 **Lost packets are never filled in.** Every value the network sees was actually received. A window simply skips over the missing time, which makes it last longer than WS × 0.1 s: with the first two recordings, a WS = 15 window lasts about 2 s for `static` and `rotating`, 2.7–2.8 s for `walking` and `shaken`, and 4.2 s for `throwing` (median values). We considered filling the gaps by interpolation, but for `throwing`, where 8 of every 10 packets are lost, most values would be invented.
 
@@ -142,7 +139,7 @@ Each sample has **4 inputs**: X, Y, Z and **dt**, the time since the previous pa
 - **Random 3D rotation:** turn the window by a random angle around a random axis. The 48 swaps and sign flips only give positions with gravity along one axis; the random rotation also covers tilted positions, like a beacon leaning against something or held at an angle.
 - **Reversing time:** play the window backwards (last sample first). A beacon shaken or rotated backwards is still shaken or rotated.
 
-The size of the acceleration is never changed, only its direction and the order of the samples. dt is not changed by a rotation; when a window is reversed, its dt values are reversed with it, so they still match the samples. All five classes receive the orientation changes (one of the 48 swaps/flips, then a random rotation), because none of the activities depends on how the beacon is oriented. Time reversal is only used where the activity looks the same backwards:
+The size of the acceleration is never changed, only its direction and the order of the samples. All five classes receive the orientation changes (one of the 48 swaps/flips, then a random rotation), because none of the activities depends on how the beacon is oriented. Time reversal is only used where the activity looks the same backwards:
 
 | Class | Orientation (48 swaps/flips + random rotation) | Time reversal | Reason |
 |---|---|---|---|
@@ -175,7 +172,7 @@ Every combination of:
 
 → 4 × 2 × 2 = **16 models**.
 
-- **MLP:** the window is flattened into one vector of WS × 4 numbers → hidden layer (32 or 64 nodes, ReLU) → output layer with 5 nodes (one per class). It sees all samples at once and has no built-in notion of time order.
+- **MLP:** the window is flattened into one vector of WS × 3 numbers → hidden layer (32 or 64 nodes, ReLU) → output layer with 5 nodes (one per class). It sees all samples at once and has no built-in notion of time order.
 - **GRU:** a recurrent layer (32 or 64 nodes) reads the window sample by sample, keeping a memory → its final state goes to an output layer with 5 nodes. It is built for sequences.
 
 Training settings (identical for all 16, so the comparison is fair):
@@ -268,7 +265,7 @@ results/                     created by the scripts: models, tables, figures
 |---|---|
 | Accuracy close to 100 % | Suspicious. Re-check that no window crosses the train/val/test boundaries. |
 | Model depends on the beacon's orientation | All classes augmented with the 48 orientations plus random 3D rotations; rotated-test check in Step 6. |
-| Lost packets make the real sampling period irregular | Gaps measured in Step 0; dt given as a 4th input; windows with gaps over 1.0 s discarded. |
-| The network recognizes an activity by its **packet loss** instead of its movement (dt shows the loss, and loss depends on the activity: `throwing` loses far more than `static`) | Partly unavoidable, since the live demo has the same losses. Check the misclassified windows; record with the beacon close to the Ubertooth so that losses are low and similar for all activities. |
+| Lost packets make the real sampling period irregular | Gaps measured in Step 0; windows with gaps over 1.0 s discarded. |
+| The network recognizes an activity by its **packet loss** instead of its movement (loss depends on the activity: `throwing` loses far more than `static`, so its windows cover more time and look more jumpy) | Partly unavoidable, since the live demo has the same losses. Check the misclassified windows; record with the beacon close to the Ubertooth so that losses are low and similar for all activities. |
 | 10 s is not enough to remove a slow hand-over | Check the Step 0 plots around each change of label; the trim length is one setting in `config.py`. |
 | Few windows for WS = 60 (6 s): each window needs 60 samples without a lost-packet gap, and short segments give few or none | Stride 1 maximizes the number of windows; early stopping limits overfitting. The Step 0 window counts show whether every set still has enough windows. |

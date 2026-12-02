@@ -60,19 +60,10 @@ class NumpyModel:
         self.scale_mg = float(d["scale_mg"])
         self.max_gap_s = float(d["max_gap_s"])
         self.name = str(d["name"])
-        self.features = [str(s) for s in d["features"]] if "features" in d.files else ["x", "y", "z"]
         self.w = {k: d[k].astype(np.float32) for k in d.files if k.startswith(("W", "b"))}
 
-    def make_input(self, t, xyz_mg):
-        """One window from WS received packets: times t [WS] in s, accelerations [WS, 3]
-        in mg -> model input [1, WS, features] (X, Y, Z in g and, if used, dt in s)."""
-        cols = [np.asarray(xyz_mg, np.float32) / self.scale_mg]
-        if "dt" in self.features:
-            cols.append(np.diff(t, prepend=t[0]).astype(np.float32)[:, None])   # first dt = 0
-        return np.concatenate(cols, axis=1)[None]
-
     def predict_proba(self, X):
-        """X: windows [N, WS, features] (see make_input) -> probabilities [N, classes]."""
+        """X: windows [N, WS, 3] already divided by scale_mg -> probabilities [N, classes]."""
         X = np.asarray(X, np.float32)
         w = self.w
         if self.arch == "mlp":
@@ -213,7 +204,7 @@ def main():
             if np.any(np.diff(arr[:, 0]) > model.max_gap_s):  # lost packets inside the window
                 skipped_gaps += 1
                 continue
-            proba = model.predict_proba(model.make_input(arr[:, 0], arr[:, 1:]))[0]
+            proba = model.predict_proba((arr[None, :, 1:] / model.scale_mg).astype(np.float32))[0]
             k = int(proba.argmax())
             stamp = time.strftime("%H:%M:%S", time.localtime(arr[-1, 0] if args.pipe else time.time()))
             truth = f"   [recorded: {snap[-1][4]}]" if snap[-1][4] else ""

@@ -35,7 +35,7 @@ Settings like this one, chosen by us and not learned by the network, are called 
 
 ### Lost packets
 
-The Ubertooth does not receive every packet: depending on the activity, 3 to 8 of every 10 are lost. We never invent the missing values. A window is WS packets that really arrived, so it can last longer than the table above says. To let the network know, each reading gets a fourth input next to X, Y and Z: **dt**, the time since the previous reading (about 0.1 s normally, 0.2 s after one lost packet, and so on). Windows with a hole longer than 1 s are thrown away.
+The Ubertooth does not receive every packet: depending on the activity, 3 to 8 of every 10 are lost. We never invent the missing values. A window is WS packets that really arrived, so it can last longer than the table above says. Windows with a hole longer than 1 s are thrown away.
 
 ### Trimming the transitions
 
@@ -69,7 +69,7 @@ Instead we **create them from the data we have**: we reorder the three axes (6 w
 
 | | MLP (multi-layer perceptron) | GRU (gated recurrent unit) |
 |---|---|---|
-| How it reads a window | All values at once, as one long list of WS × 4 numbers (X, Y, Z, dt) | One reading after another, keeping a memory of what came before |
+| How it reads a window | All values at once, as one long list of WS × 3 numbers | One reading after another, keeping a memory of what came before |
 | Strength | Simple and very fast | Designed for sequences; understands order in time |
 | Size options | 32 or 64 hidden nodes | 32 or 64 hidden nodes |
 

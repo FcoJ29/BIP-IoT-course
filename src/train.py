@@ -93,7 +93,7 @@ def train_one(arch, hidden, ws, data, device, max_epochs):
 
     ckpt = {
         "name": name, "arch": arch, "hidden": hidden, "ws": ws,
-        "labels": C.LABELS, "scale_mg": C.SCALE_MG, "max_gap_s": C.MAX_GAP_S, "features": C.FEATURES,
+        "labels": C.LABELS, "scale_mg": C.SCALE_MG, "max_gap_s": C.MAX_GAP_S,
         "state_dict": best["state"],
         "history": history,
         "best_epoch": best["epoch"], "stopped_epoch": stopped,

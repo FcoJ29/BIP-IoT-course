@@ -51,7 +51,6 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez(out, name=name, arch=ckpt["arch"], ws=ckpt["ws"], hidden=ckpt["hidden"],
              labels=np.array(ckpt["labels"]), scale_mg=ckpt["scale_mg"], max_gap_s=ckpt["max_gap_s"],
-             features=np.array(ckpt.get("features", ["x", "y", "z"])),
              **to_numpy_weights(ckpt))
     print(f"Exported {name} to {out} ({out.stat().st_size / 1024:.1f} KB)")
 
