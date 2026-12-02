@@ -2,7 +2,7 @@
 
 Mini-project 3 of the BIP IoT course. A Blue Charm BC021 beacon broadcasts its acceleration over Bluetooth Low Energy; we sniff those packets with an Ubertooth One and train a small neural network that recognizes five activities:
 
-**`static` · `shaken` · `tapped` · `walking` · `jumping`**
+**`static` · `shaken` · `tapped` · `walking` · `throwing`**
 
 This repository covers the machine-learning part: from the dataset CSV to trained models, test results and (optionally) a live demo. How the data is captured and decoded is described in the Team Guide PDF in this folder.
 
@@ -11,7 +11,7 @@ This repository covers the machine-learning part: from the dataset CSV to traine
 ## The workflow in one picture
 
 ```
-dataset.csv ─► trim transitions ─► split 60/20/20 ─► windows ─► augmentation ─► train 12 models ─► test ─► best model report ─► (optional) live demo
+dataset.csv ─► trim transitions ─► split 60/20/20 ─► windows ─► augmentation ─► train 16 models ─► test ─► best model report ─► (optional) live demo
 ```
 
 ## The ideas you need, in plain words
@@ -22,13 +22,14 @@ You do not need an ML background to follow the project. These are the concepts u
 
 The beacon sends one reading (X, Y, Z) every 100 ms. One reading alone says almost nothing: a beacon being shaken and a beacon lying still can show the same values at one instant. What distinguishes the activities is how the values **change over time**. So the model always receives a **window**: a short run of consecutive readings.
 
-The window size (WS) is something we choose, and we try three options:
+The window size (WS) is something we choose, and we try four options:
 
 | WS | Duration | Trade-off |
 |---|---|---|
 | 5 samples | 0.5 s | Fast answer, little information |
 | 15 samples | 1.5 s | Middle ground |
 | 30 samples | 3.0 s | More information, slower to react |
+| 60 samples | 6.0 s | Most information, slowest to react; fewer windows to learn from |
 
 Settings like this one, chosen by us and not learned by the network, are called **hyperparameters**.
 
@@ -56,9 +57,8 @@ Imagine the beacon lying still on the desk: gravity shows up as about 1000 mg on
 
 Instead we **create them from the data we have**: we reorder the three axes (6 ways) and flip their signs (8 ways), giving 48 orientations of the same recording. The numbers themselves are untouched. This is called **data augmentation**.
 
-- `static` and `shaken` get all 48 orientations: the beacon can be in any position.
+- `static`, `shaken`, `walking` and `throwing` get all 48 orientations: the beacon can be in any position.
 - `tapped` gets a reduced set of 16: to be tapped, the beacon lies flat on the table, so gravity is always on the Z axis. We may swap X and Y and flip signs (the beacon turned around on the table), but Z never changes place.
-- `walking` and `jumping` are not augmented.
 - It is applied only to the training set. Validation and test contain only real recordings.
 
 ### The two types of model
@@ -71,7 +71,7 @@ Instead we **create them from the data we have**: we reorder the three axes (6 w
 
 More nodes means more capacity to learn, but also more risk of memorizing the training data.
 
-With 3 window sizes × 2 model types × 2 sizes we train **12 models** and compare them.
+With 4 window sizes × 2 model types × 2 sizes we train **16 models** and compare them.
 
 ### Early stopping
 
@@ -113,7 +113,7 @@ All commands are run from this folder.
 #    windows per set, plots in results/inspection/
 python src/data.py --data dataset.csv
 
-# 1. Train the 12 models (3 window sizes × MLP/GRU × 32/64 nodes)
+# 1. Train the 16 models (4 window sizes × MLP/GRU × 32/64 nodes)
 python src/train.py --data dataset.csv
 
 # 2. Test all of them and build the report for the best one
@@ -129,7 +129,7 @@ python src/evaluate.py --data dataset.csv
 | `results/inspection/` | Step 0: plots of the recording (trimmed parts and the three sets shaded), one plot per activity, segment and count tables |
 | `results/training_log.csv` | One row per model: stopping epoch, best validation loss and macro F1, training time |
 | `results/summary.csv` | One row per model: accuracy, macro F1, per-class precision and recall, number of parameters, inference time |
-| `results/comparison.png` | Bar chart comparing the 12 models |
+| `results/comparison.png` | Bar chart comparing the 16 models |
 | `results/models/` | The trained weights of each model, with its training curves |
 | `results/best/confusion_matrix.png` | Confusion matrix of the best model (counts and percentages) |
 | `results/best/training_curves.png` | Training and validation loss per epoch, with the stopping point |
@@ -142,7 +142,7 @@ The best model is the one with the highest macro F1 on the **validation** set. I
 ### How to read the results
 
 - Look at the confusion matrix first. A strong diagonal means the model works. A large number off the diagonal tells you which two activities are being confused.
-- `tapped` is expected to be the hardest: a tap lasts a few tens of milliseconds and we only get a reading every 100 ms, so many taps are simply not captured. `walking` and `jumping` may also be mixed up, since both are rhythmic body movements.
+- `tapped` is expected to be the hardest: a tap lasts a few tens of milliseconds and we only get a reading every 100 ms, so many taps are simply not captured. `throwing` (thrown in the air and caught, a little over half a second per throw) is expected to do badly with WS = 5: a 0.5 s window does not even hold one complete throw.
 - An accuracy of almost 100 % is a warning sign, not a success. Check that the three sets are really separate.
 - When two models score about the same, prefer the smaller and faster one.
 

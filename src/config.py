@@ -28,7 +28,7 @@ SESSION_COL = "session"
 
 # The five classes. Labels in the CSV are compared in lower case without spaces,
 # so "Static " also matches "static". The order fixes the class numbers 0..4.
-LABELS = ["static", "shaken", "tapped", "walking", "jumping"]
+LABELS = ["static", "shaken", "tapped", "walking", "throwing"]
 
 SAMPLE_PERIOD_S = 0.1  # the beacon advertises every 100 ms
 
@@ -42,7 +42,7 @@ SPLITS = ("train", "val", "test")
 # ----------------------------------------------------------------------------
 # Windows (Step 2)
 # ----------------------------------------------------------------------------
-WINDOW_SIZES = [5, 15, 30]
+WINDOW_SIZES = [5, 15, 30, 60]
 STRIDE = 1
 SCALE_MG = 1000.0    # values are divided by this: mg -> g
 MAX_GAP_S = 0.3      # windows with a hole longer than this (lost packets) are discarded
@@ -57,8 +57,8 @@ AUGMENT = {
     "static": "all",
     "shaken": "all",
     "tapped": "xy",
-    "walking": "none",
-    "jumping": "none",
+    "walking": "all",
+    "throwing": "all",
 }
 
 # ----------------------------------------------------------------------------
@@ -75,5 +75,5 @@ SEED = 42
 
 
 def model_name(arch: str, hidden: int, ws: int) -> str:
-    """Short, unique name of one of the 12 models, e.g. 'gru_h64_ws15'."""
+    """Short, unique name of one of the 16 models, e.g. 'gru_h64_ws15'."""
     return f"{arch}_h{hidden}_ws{ws}"

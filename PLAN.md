@@ -15,11 +15,11 @@ From a short sequence of those readings, a small neural network must say which o
 | `shaken` | The beacon is shaken continuously in the hand |
 | `tapped` | The beacon itself is tapped repeatedly while lying flat on the table |
 | `walking` | Someone walks while carrying the beacon |
-| `jumping` | Someone jumps while carrying the beacon |
+| `throwing` | The beacon is thrown in the air and caught again, at a steady rhythm (each throw lasts a little over half a second) |
 
 > These classes replace the ones in the Team Guide (*flat, tilted, shaken, tapped*).
 
-Deliverables: a table comparing 12 trained models on the test set, a detailed analysis of the best one (including its confusion matrix), and — optionally — a script that recognizes the activity live.
+Deliverables: a table comparing 16 trained models on the test set, a detailed analysis of the best one (including its confusion matrix), and — optionally — a script that recognizes the activity live.
 
 ## 2. Starting point and assumptions
 
@@ -39,16 +39,16 @@ Deliverables: a table comparing 12 trained models on the test set, a detailed an
 dataset.csv
     │
     ▼
-[0] Inspect ──► [1] Trim transitions, split 60/20/20 per label ──► [2] Cut into windows (WS = 5, 15, 30)
+[0] Inspect ──► [1] Trim transitions, split 60/20/20 per label ──► [2] Cut into windows (WS = 5, 15, 30, 60)
                                                         │
                                                         ▼
-                                  [3] Augment (training set only; static, shaken, tapped)
+                                  [3] Augment (training set only; all classes, tapped limited)
                                                         │
                                                         ▼
-                         [4] Train 12 models (MLP/GRU × 32/64 × 3 WS), early stopping
+                         [4] Train 16 models (MLP/GRU × 32/64 × 4 WS), early stopping
                                                         │
                                                         ▼
-                         [5] Test all 12 ──► [6] Detailed report of the best one
+                         [5] Test all 16 ──► [6] Detailed report of the best one
                                                         │
                                                         ▼
                                   [7] (optional) Real-time inference on a laptop
@@ -75,7 +75,7 @@ dataset.csv
 with two exceptions: the beginning of the very first segment of the recording and the end of the very last one are kept, because no hand-over happens there.
 
 ```
-recording:  |── static ──|── shaken ──|── tapped ──|── walking ──|── jumping ──|
+recording:  |── static ──|── shaken ──|── tapped ──|── walking ──|── throwing ──|
 discarded:             ▓▓ ▓▓        ▓▓ ▓▓        ▓▓ ▓▓         ▓▓ ▓▓
                        (10 s on each side of every change of label)
 ```
@@ -89,7 +89,7 @@ static:   |──────── train 60% ────────|── va
 shaken:   |──────── train 60% ────────|── val 20% ──|── test 20% ──|
 tapped:   ...
 walking:  ...
-jumping:  ...
+throwing:  ...
 ```
 
 If a label was recorded in several segments, the same cut is made inside each segment.
@@ -110,6 +110,7 @@ A model does not classify one sample; it classifies a **window** of `WS` consecu
 | 5 | 0.5 s | 5 × 3 |
 | 15 | 1.5 s | 15 × 3 |
 | 30 | 3.0 s | 30 × 3 |
+| 60 | 6.0 s | 60 × 3 |
 
 - Windows slide one sample at a time (stride 1), to get as many training examples as possible.
 - Values are divided by 1000 (mg → g) so they are around ±1, which neural networks handle better. The same constant is used for all three axes, which keeps the augmentation of Step 3 valid.
@@ -129,33 +130,34 @@ The values themselves are never changed, only where they sit and their sign. Whi
 | `static` | all 6 | all 8 | 48 | The beacon can rest on any face. |
 | `shaken` | all 6 | all 8 | 48 | It can be held in any orientation while shaken. |
 | `tapped` | only X ↔ Y (**Z stays in place**) | all 8 | 16 | The beacon must lie flat on the table to be tapped, so gravity is always on Z. Moving Z to another position would create a situation that cannot happen. Turning it around on the table (X ↔ Y, signs) is still realistic. |
-| `walking`, `jumping` | none | none | 1 | Not augmented. |
+| `walking` | all 6 | all 8 | 48 | The beacon can be carried in any pocket or hand, in any orientation. |
+| `throwing` | all 6 | all 8 | 48 | The beacon can be held, thrown and caught in any orientation. |
 
 Other decisions:
 
 | Decision | Why |
 |---|---|
 | Applied only to the **training** set | Validation and test must contain only real, recorded data. |
-| Applied **randomly, on the fly**: every time a window of an augmented class is shown to the network, it gets one of its allowed variants at random | Storing all the copies would make `static` and `shaken` 48× bigger than `walking` and `jumping`, and the network would be biased towards them. On-the-fly keeps the five classes balanced while the network still sees every orientation over the epochs. |
+| Applied **randomly, on the fly**: every time a window of an augmented class is shown to the network, it gets one of its allowed variants at random | Storing all the copies would make four classes 48× bigger but `tapped` only 16× bigger, and the network would be biased against `tapped`. On-the-fly keeps the five classes balanced while the network still sees every orientation over the epochs. |
 
-*Risk to watch:* `walking` and `jumping` are not augmented, so the network sees them only in the orientations we recorded. It could learn a shortcut such as "gravity on this axis ⇒ walking". We check this in Step 6 by also evaluating the best model on a rotated copy of the test set.
+*Risk to watch:* `tapped` is the only class that never appears with gravity off the Z axis. The network could learn the shortcut "gravity not on Z ⇒ not tapped", which is true for our activities but is not something the network should rely on blindly. Conversely, if augmentation is not effective, the network may still depend on the orientations we recorded for the other classes. We check both in Step 6 by also evaluating the best model on a rotated copy of the test set.
 
-### Step 4 — Train the 12 models
+### Step 4 — Train the 16 models
 
 Every combination of:
 
 | Hyperparameter | Values |
 |---|---|
-| Window size (WS) | 5, 15, 30 |
+| Window size (WS) | 5, 15, 30, 60 |
 | Architecture | MLP, GRU |
 | Hidden nodes | 32, 64 |
 
-→ 3 × 2 × 2 = **12 models**.
+→ 4 × 2 × 2 = **16 models**.
 
 - **MLP:** the window is flattened into one vector of WS × 3 numbers → hidden layer (32 or 64 nodes, ReLU) → output layer with 5 nodes (one per class). It sees all samples at once and has no built-in notion of time order.
 - **GRU:** a recurrent layer (32 or 64 nodes) reads the window sample by sample, keeping a memory → its final state goes to an output layer with 5 nodes. It is built for sequences.
 
-Training settings (identical for all 12, so the comparison is fair):
+Training settings (identical for all 16, so the comparison is fair):
 
 | Setting | Value |
 |---|---|
@@ -188,8 +190,8 @@ Each model is evaluated **once** on the test set, which it has never seen. Repor
 - Per-class precision / recall / F1 table.
 - Training curves, with the early-stopping epoch marked.
 - A few misclassified windows plotted (X/Y/Z), to understand *why* it fails.
-- Robustness check: accuracy on the test set after applying the 48 orientation variants (see the risk in Step 3).
-- 2–3 sentences of interpretation. We expect `tapped` to be the hardest class: a tap lasts tens of milliseconds and we only sample every 100 ms, so many taps fall between two packets and the window can look like `static`. `walking` and `jumping` are both rhythmic body movements and may also be confused with each other.
+- Robustness check: accuracy on the test set after applying the 48 orientation variants (see the risk in Step 3). A drop for `tapped` is expected, because most of those variants move Z, which never happens to a tapped beacon.
+- 2–3 sentences of interpretation. We expect `tapped` to be the hardest class: a tap lasts tens of milliseconds and we only sample every 100 ms, so many taps fall between two packets and the window can look like `static`. We also expect `throwing` to do badly with WS = 5: one throw-and-catch lasts a little over half a second (5–6 samples), so a 0.5 s window does not even contain one full throw and can look like a piece of `shaken`. From WS = 15 on, every window holds two or more throws and the rhythm becomes visible.
 
 ### Step 7 — (Optional) Real-time inference
 
@@ -216,7 +218,7 @@ src/
                              (run on its own, it does the Step 0 inspection)
   augment.py                 axis permutations and sign inversions
   models.py                  MLP and GRU definitions
-  train.py                   trains the 12 models with early stopping
+  train.py                   trains the 16 models with early stopping
   evaluate.py                test metrics, summary table, best-model figures
   export_weights.py          saves the best model for the real-time script
 realtime/
@@ -230,7 +232,7 @@ results/                     created by the scripts: models, tables, figures
 - [ ] Dataset CSV copied into this folder
 - [ ] Step 0 — data inspected, column and label names confirmed
 - [ ] Step 1–3 — trimming, split, windows and augmentation implemented and checked (class counts per set printed)
-- [ ] Step 4 — 12 models trained
+- [ ] Step 4 — 16 models trained
 - [ ] Step 5 — summary table and comparison chart
 - [ ] Step 6 — best-model figures, including the confusion matrix
 - [ ] Step 7 — (optional) real-time demo working
@@ -242,7 +244,7 @@ results/                     created by the scripts: models, tables, figures
 |---|---|
 | `tapped` cannot be told apart (taps fall between samples) | Visible in the confusion matrix; larger WS should help. If it stays bad, discuss it in the report as a sampling-rate limitation. |
 | Accuracy close to 100 % | Suspicious. Re-check that no window crosses the train/val/test boundaries. |
-| Model depends on orientation for `walking` / `jumping` | Rotated-test check in Step 6. |
+| Model depends on the beacon's orientation | All classes augmented (`tapped` with Z fixed); rotated-test check in Step 6. |
 | Lost packets make the real sampling period irregular | Gaps measured in Step 0; windows with large gaps discarded. |
 | 10 s is not enough to remove a slow hand-over | Check the Step 0 plots around each change of label; the trim length is one setting in `config.py`. |
-| Few windows for WS = 30 | Stride 1 maximizes the number of windows; early stopping limits overfitting. |
+| Few windows for WS = 60 (6 s): each window needs 60 samples without a lost-packet gap, and short segments give few or none | Stride 1 maximizes the number of windows; early stopping limits overfitting. The Step 0 window counts show whether every set still has enough windows. |

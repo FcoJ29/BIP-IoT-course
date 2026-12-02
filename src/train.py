@@ -1,4 +1,4 @@
-"""Train the 12 models (3 window sizes x MLP/GRU x 32/64 hidden nodes) — Step 4.
+"""Train the 16 models (4 window sizes x MLP/GRU x 32/64 hidden nodes) — Step 4.
 
     python src/train.py --data dataset.csv
 
@@ -109,7 +109,7 @@ def train_one(arch, hidden, ws, data, device, max_epochs):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Train the 12 models")
+    ap = argparse.ArgumentParser(description="Train the 16 models")
     ap.add_argument("--data", default=str(C.DATA_PATH), help="path to the dataset CSV")
     ap.add_argument("--ws", type=int, nargs="+", default=C.WINDOW_SIZES)
     ap.add_argument("--arch", nargs="+", default=C.ARCHITECTURES, choices=C.ARCHITECTURES)

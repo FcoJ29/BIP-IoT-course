@@ -81,7 +81,7 @@ def comparison_chart(summary, best_name, path):
     s = summary.reset_index(drop=True)
     x = np.arange(len(s))
     w = 0.38
-    fig, ax = plt.subplots(figsize=(13, 4.8))
+    fig, ax = plt.subplots(figsize=(max(13, 1.1 * len(s)), 4.8))
     ax.bar(x - w / 2 - 0.01, s.test_accuracy, w, color=SERIES[0], label="Test accuracy")
     ax.bar(x + w / 2 + 0.01, s.test_macro_f1, w, color=SERIES[1], label="Test macro F1")
     for i, r in s.iterrows():
@@ -91,7 +91,7 @@ def comparison_chart(summary, best_name, path):
     ax.set_xticks(x, labels, rotation=35, ha="right", fontsize=8)
     ax.set_ylim(0, 1.08)
     ax.set_ylabel("score on the test set")
-    ax.set_title("12 models on the test set (★ = best macro F1 on validation; number = test macro F1)",
+    ax.set_title(f"{len(s)} models on the test set (★ = best macro F1 on validation; number = test macro F1)",
                  loc="left", fontsize=10)
     ax.legend(frameon=False, ncol=2, loc="upper left", bbox_to_anchor=(0, 1.0))
     style(ax)
@@ -228,8 +228,9 @@ def best_report(ckpt, test, proba, out_dir):
     for lab in C.LABELS:
         r = rob[f"recall_{lab}"]
         lines.append(f"    {lab:8s} original {r.iloc[0]:.3f}   mean {r.mean():.3f}   min {r.min():.3f}")
-    lines.append("  A large drop for walking/jumping means the model relies on the orientation "
-                 "of the beacon (they are not augmented).")
+    lines.append("  A large drop for a class means the model relies on the orientation of the beacon for it. "
+                 "A drop for tapped is expected:\n  it is only trained with Z in place (beacon flat on the table), "
+                 "and most of the 48 orientations move Z.")
     text = "\n".join(lines)
     (out_dir / "classification_report.txt").write_text(text + "\n")
     print("\n" + text)
