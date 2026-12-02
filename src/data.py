@@ -9,6 +9,7 @@ gaps, how many samples the trimming removes and how many windows each set gets,
 and saves plots in results/inspection/.
 """
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -146,44 +147,81 @@ def prepare(path) -> tuple[pd.DataFrame, pd.DataFrame]:
 # ----------------------------------------------------------------------------
 # Windows (Step 2)
 # ----------------------------------------------------------------------------
-def make_windows(df: pd.DataFrame, ws: int) -> dict:
-    """Cut every (segment, split) block into windows of `ws` samples, stride 1.
+def fill_value(df: pd.DataFrame) -> np.ndarray:
+    """X, Y, Z (mg) written in place of a lost packet: the median of the training packets.
+    Read from config.FILL_PATH; computed and stored there only when missing or when the
+    dataset changed (different number of training packets)."""
+    train = df[df.split == "train"]
+    if C.FILL_PATH.exists():
+        stored = json.loads(C.FILL_PATH.read_text())
+        if stored.get("n_train_packets") == len(train):
+            return np.array(stored["fill_mg"], np.float64)
+    fill = train[["x", "y", "z"]].median().to_numpy(np.float64)
+    C.FILL_PATH.write_text(json.dumps({"fill_mg": fill.round(1).tolist(),
+                                       "n_train_packets": len(train),
+                                       "note": "median X, Y, Z (mg) of the training packets"}, indent=2) + "\n")
+    print(f"[data] fill value for lost packets {fill.round(1)} mg saved to {C.FILL_PATH}")
+    return fill.round(1)
 
-    Returns {split: {"X": float32 [N, ws, 3] = X, Y, Z in g, "y": int64 [N],
-                     "times": packet times [N, ws] in s from the window start (for plots),
+
+def to_grid(t: np.ndarray, xyz: np.ndarray, fill: np.ndarray):
+    """Place packets on a fixed grid of one sample every SAMPLE_PERIOD_S.
+    Each packet goes round(dt / period) slots after the previous one (at least 1), so
+    k lost packets leave k empty slots, filled with `fill`.
+    Returns (values [S, 3] mg, real [S] bool, slot of each packet [n])."""
+    steps = np.maximum(1, np.round(np.diff(t) / C.SAMPLE_PERIOD_S).astype(np.int64))
+    slot = np.concatenate([[0], np.cumsum(steps)])
+    values = np.tile(fill, (slot[-1] + 1, 1))
+    real = np.zeros(slot[-1] + 1, bool)
+    values[slot] = xyz
+    real[slot] = True
+    return values, real, slot
+
+
+def make_windows(df: pd.DataFrame, ws: int) -> dict:
+    """Cut every (segment, split) block into windows of `ws` grid samples (100 ms each), stride 1.
+
+    Returns {split: {"X": float32 [N, ws, 4] = X, Y, Z in g and real (1) / filled (0),
+                     "y": int64 [N], "times": [N, ws] time of each sample in s from the window start,
                      "t0": start time of each window, "segment": segment id}}.
-    Only received packets are used (nothing is filled in). No window crosses a
-    block boundary or a trimmed gap, and windows with a hole longer than
-    MAX_GAP_S are discarded."""
+    Lost packets are filled with the stored median value (fill_value) and marked 0 in the
+    4th input. Holes longer than MAX_GAP_S are not filled: no window touches them. No
+    window crosses a block boundary or a trimmed gap, and every window has a real sample."""
+    fill = fill_value(df)
+    max_hole = int(round(C.MAX_GAP_S / C.SAMPLE_PERIOD_S))
     out = {}
     for split in C.SPLITS:
-        Xs, ys, t0s, segs, times = [], [], [], [], []
+        Xs, ys, t0s, segs = [], [], [], []
         part = df[df.split == split]
         for sid, block in part.groupby("segment", sort=True):
-            n = len(block)
+            t = block.t.to_numpy()
+            values, real, slot = to_grid(t, block[["x", "y", "z"]].to_numpy(np.float64), fill)
+            n = len(real)
             if n < ws:
                 continue
-            a = block[["x", "y", "z"]].to_numpy(np.float32) / C.SCALE_MG
-            t = block.t.to_numpy()
-            # windows: [n - ws + 1, ws, 3]
+            a = np.concatenate([values / C.SCALE_MG, real[:, None]], 1).astype(np.float32)   # [n, 4]
             win = np.lib.stride_tricks.sliding_window_view(a, ws, axis=0).transpose(0, 2, 1)
-            tw = np.lib.stride_tricks.sliding_window_view(t, ws)            # [n - ws + 1, ws]
             starts = np.arange(0, n - ws + 1, C.STRIDE)
-            # A window is valid if none of its ws-1 inner steps is a big gap
-            big_gap = np.concatenate([[0], np.cumsum(np.diff(t) > C.MAX_GAP_S)])
-            ok = (big_gap[starts + ws - 1] - big_gap[starts]) == 0
+            # Slots inside a hole longer than max_hole are "bad": a window may not contain any
+            bad = np.zeros(n, bool)
+            for s0, s1 in zip(slot[:-1], slot[1:]):
+                if s1 - s0 - 1 > max_hole:
+                    bad[s0 + 1:s1] = True
+            c_bad = np.concatenate([[0], np.cumsum(bad)])
+            c_real = np.concatenate([[0], np.cumsum(real)])
+            ok = ((c_bad[starts + ws] - c_bad[starts]) == 0) & ((c_real[starts + ws] - c_real[starts]) > 0)
             starts = starts[ok]
             Xs.append(win[starts])
             ys.append(np.full(len(starts), block.y_class.iloc[0], dtype=np.int64))
-            t0s.append(t[starts])
-            times.append(tw[starts] - tw[starts, :1])
+            t0s.append(t[0] + starts * C.SAMPLE_PERIOD_S)
             segs.append(np.full(len(starts), sid, dtype=np.int64))
         if Xs:
-            out[split] = {"X": np.ascontiguousarray(np.concatenate(Xs)), "y": np.concatenate(ys),
-                          "t0": np.concatenate(t0s), "segment": np.concatenate(segs),
-                          "times": np.concatenate(times)}
+            X = np.ascontiguousarray(np.concatenate(Xs))
+            out[split] = {"X": X, "y": np.concatenate(ys), "t0": np.concatenate(t0s),
+                          "segment": np.concatenate(segs),
+                          "times": np.tile(np.arange(ws) * C.SAMPLE_PERIOD_S, (len(X), 1))}
         else:
-            out[split] = {"X": np.zeros((0, ws, 3), np.float32), "y": np.zeros(0, np.int64),
+            out[split] = {"X": np.zeros((0, ws, C.N_INPUTS), np.float32), "y": np.zeros(0, np.int64),
                           "t0": np.zeros(0), "segment": np.zeros(0, np.int64), "times": np.zeros((0, ws))}
     return out
 
@@ -298,7 +336,7 @@ def inspect(path):
     print("\nTime between consecutive samples:")
     print(f"  median {dt.median() * 1000:.0f} ms, mean {dt.mean() * 1000:.0f} ms, max {dt.max():.2f} s")
     print(f"  steps > 150 ms (at least one lost packet): {(dt > 0.15).mean() * 100:.1f} %")
-    print(f"  steps > {C.MAX_GAP_S * 1000:.0f} ms (window discarded): {(dt > C.MAX_GAP_S).sum()} "
+    print(f"  steps > {C.MAX_GAP_S * 1000:.0f} ms (hole not filled): {(dt > C.MAX_GAP_S).sum()} "
           f"({(dt > C.MAX_GAP_S).mean() * 100:.2f} %)")
     print(f"  effective rate: {1 / dt.median():.1f} samples/s")
 

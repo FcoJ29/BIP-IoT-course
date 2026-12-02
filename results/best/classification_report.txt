@@ -1,41 +1,41 @@
-Best model: mlp_h32_ws5  (architecture MLP, 32 hidden nodes, window 5 samples = 0.5 s)
-Chosen by: validation score = mean over the 5 classes of log(F1 + 0.2) = -0.208 (a class with no validation windows counts as F1 = 0)
-Parameters: 677
-Training: best epoch 67, stopped at epoch 82
+Best model: gru_h32_ws60  (architecture GRU, 32 hidden nodes, window 60 samples = 6.0 s)
+Chosen by: validation score = mean over the 5 classes of log(F1 + 0.2) = 0.086 (a class with no validation windows counts as F1 = 0)
+Parameters: 3813
+Training: best epoch 32, stopped at epoch 47
 
-TEST SET (2230 windows, never used for any decision)
-  accuracy  0.767
-  macro F1  0.668  (over the classes present in the test set)
-  misclassified windows: 520
+TEST SET (5248 windows, never used for any decision)
+  accuracy  0.806
+  macro F1  0.798  (over the classes present in the test set)
+  misclassified windows: 1018
 
               precision    recall  f1-score   support
 
-      static      0.924     0.964     0.944       694
-      shaken      0.241     0.311     0.272       222
-     walking      0.666     0.554     0.605       504
-    throwing      0.857     0.514     0.643        70
-    rotating      0.866     0.888     0.877       740
+      static      0.867     0.909     0.888       943
+      shaken      0.933     0.418     0.577      1290
+     walking      0.625     0.831     0.713       809
+    throwing      0.706     0.960     0.814      1112
+    rotating      1.000     1.000     1.000      1094
 
-    accuracy                          0.767      2230
-   macro avg      0.711     0.646     0.668      2230
-weighted avg      0.776     0.767     0.768      2230
+    accuracy                          0.806      5248
+   macro avg      0.826     0.824     0.798      5248
+weighted avg      0.839     0.806     0.792      5248
 
 Confusion matrix (rows = real, columns = predicted):
           static  shaken  walking  throwing  rotating
-static       669       4       16         0         5
-shaken        21      69       71         2        59
-walking       20     178      279         0        27
-throwing      14       2        7        36        11
-rotating       0      33       46         4       657
+static       857      26       60         0         0
+shaken         0     539      306       445         0
+walking      131       6      672         0         0
+throwing       0       7       37      1068         0
+rotating       0       0        0         0      1094
 
 ROBUSTNESS — test set turned into the 48 axis orientations and 48 random 3D rotations:
-  axis  : accuracy original 0.767, mean 0.757, min 0.730, max 0.787
-  random: accuracy original 0.767, mean 0.757, min 0.734, max 0.780
+  axis  : accuracy original 0.806, mean 0.707, min 0.608, max 0.806
+  random: accuracy original 0.806, mean 0.712, min 0.649, max 0.819
   mean recall per class (random rotations):
-    static   original 0.964   mean 0.962   min 0.958
-    shaken   original 0.311   mean 0.350   min 0.288
-    walking  original 0.554   mean 0.520   min 0.419
-    throwing original 0.514   mean 0.525   min 0.457
-    rotating original 0.888   mean 0.870   min 0.850
+    static   original 0.909   mean 0.876   min 0.767
+    shaken   original 0.418   mean 0.248   min 0.119
+    walking  original 0.831   mean 0.527   min 0.213
+    throwing original 0.960   mean 0.965   min 0.927
+    rotating original 1.000   mean 0.999   min 0.992
   Training uses random orientations, so the scores should barely change.
   A large drop for a class means the model still relies on the orientation of the beacon for it.

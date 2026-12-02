@@ -9,6 +9,9 @@ from pathlib import Path
 # ----------------------------------------------------------------------------
 ROOT = Path(__file__).resolve().parent.parent
 DATA_PATH = ROOT / "data" / "dataset_clean.csv"   # made by src/parse_raw.py
+# Value written in place of a lost packet (median X, Y, Z of the training packets, in mg).
+# Computed once by src/data.py and stored here; recomputed when the dataset changes.
+FILL_PATH = ROOT / "data" / "fill_value.json"
 RESULTS_DIR = ROOT / "results"
 MODELS_DIR = RESULTS_DIR / "models"
 BEST_DIR = RESULTS_DIR / "best"
@@ -53,7 +56,11 @@ SPLITS = ("train", "val", "test")
 WINDOW_SIZES = [5, 15, 30, 60]
 STRIDE = 1
 SCALE_MG = 1000.0    # values are divided by this: mg -> g
-MAX_GAP_S = 1.0      # windows with a hole longer than this (lost packets) are discarded
+# Fixed time grid: one sample every SAMPLE_PERIOD_S. A lost packet becomes a "filled" sample
+# with the stored median value (FILL_PATH), and a 4th input says whether each sample is
+# real (1) or filled (0). A hole longer than MAX_GAP_S is not filled: no window crosses it.
+MAX_GAP_S = 3.0
+N_INPUTS = 4         # X, Y, Z, real (1) / filled (0)
 
 # ----------------------------------------------------------------------------
 # Augmentation (Step 3) — what each class is allowed to receive

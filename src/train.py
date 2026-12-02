@@ -20,7 +20,7 @@ import torch.nn.functional as F
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as C  # noqa: E402
 from augment import OnTheFlyAugmenter  # noqa: E402
-from data import macro_f1, make_windows, prepare, window_counts  # noqa: E402
+from data import fill_value, macro_f1, make_windows, prepare, window_counts  # noqa: E402
 from models import build_model, count_parameters, get_device  # noqa: E402
 
 
@@ -44,13 +44,13 @@ def evaluate_loss_f1(model, X, y, batch=4096):
     return sum(losses) / len(y), f1
 
 
-def train_one(arch, hidden, ws, data, device, max_epochs):
+def train_one(arch, hidden, ws, data, fill_mg, device, max_epochs):
     name = C.model_name(arch, hidden, ws)
     set_seed(C.SEED)
     model = build_model(arch, hidden, ws).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=C.LEARNING_RATE)
     gen = torch.Generator(device=device).manual_seed(C.SEED)
-    augment = OnTheFlyAugmenter(device, gen)
+    augment = OnTheFlyAugmenter(device, fill_mg / C.SCALE_MG, gen)
 
     Xtr, ytr = data["train"]
     Xva, yva = data["val"]
@@ -94,6 +94,7 @@ def train_one(arch, hidden, ws, data, device, max_epochs):
     ckpt = {
         "name": name, "arch": arch, "hidden": hidden, "ws": ws,
         "labels": C.LABELS, "scale_mg": C.SCALE_MG, "max_gap_s": C.MAX_GAP_S,
+        "fill_mg": fill_mg, "sample_period_s": C.SAMPLE_PERIOD_S,
         "state_dict": best["state"],
         "history": history,
         "best_epoch": best["epoch"], "stopped_epoch": stopped,
@@ -121,6 +122,7 @@ def main():
     print(f"Training on: {device}")
 
     df, _ = prepare(args.data)
+    fill_mg = fill_value(df)
     log = []
     for ws in args.ws:
         w = make_windows(df, ws)
@@ -139,7 +141,7 @@ def main():
                 for s in ("train", "val")}
         for arch in args.arch:
             for hidden in args.hidden:
-                ck = train_one(arch, hidden, ws, data, device, args.max_epochs)
+                ck = train_one(arch, hidden, ws, data, fill_mg, device, args.max_epochs)
                 log.append({k: ck[k] for k in ("name", "arch", "hidden", "ws", "n_params", "best_epoch",
                                                "stopped_epoch", "val_loss", "val_macro_f1", "train_seconds")})
 

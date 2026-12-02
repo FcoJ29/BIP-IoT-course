@@ -51,6 +51,7 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez(out, name=name, arch=ckpt["arch"], ws=ckpt["ws"], hidden=ckpt["hidden"],
              labels=np.array(ckpt["labels"]), scale_mg=ckpt["scale_mg"], max_gap_s=ckpt["max_gap_s"],
+             fill_mg=np.asarray(ckpt["fill_mg"]), sample_period_s=ckpt["sample_period_s"],
              **to_numpy_weights(ckpt))
     print(f"Exported {name} to {out} ({out.stat().st_size / 1024:.1f} KB)")
 

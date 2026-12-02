@@ -14,6 +14,10 @@ How the loop works: a background thread only stores incoming samples in a buffer
 that holds the last WS. The main loop takes the newest WS samples, classifies
 them, prints the result and only then looks at the buffer again. If the laptop is
 slower than the packets, the samples in between are skipped: no backlog builds up.
+
+The buffer keeps one sample every 100 ms, as in training: when packets are lost,
+their places are filled with the stored fill value and marked as filled (4th input
+= 0). After a hole longer than max_gap_s the buffer starts again from empty.
 """
 import argparse
 import csv
@@ -59,11 +63,13 @@ class NumpyModel:
         self.labels = [str(s) for s in d["labels"]]
         self.scale_mg = float(d["scale_mg"])
         self.max_gap_s = float(d["max_gap_s"])
+        self.fill_mg = d["fill_mg"].astype(np.float64)          # value of a lost packet
+        self.period_s = float(d["sample_period_s"])
         self.name = str(d["name"])
         self.w = {k: d[k].astype(np.float32) for k in d.files if k.startswith(("W", "b"))}
 
     def predict_proba(self, X):
-        """X: windows [N, WS, 3] already divided by scale_mg -> probabilities [N, classes]."""
+        """X: windows [N, WS, 4] (X, Y, Z divided by scale_mg; real 1 / filled 0) -> probabilities [N, classes]."""
         X = np.asarray(X, np.float32)
         w = self.w
         if self.arch == "mlp":
@@ -90,17 +96,31 @@ class NumpyModel:
 # Sample sources (run in a background thread)
 # -----------------------------------------------------------------------------
 class SampleBuffer:
-    """Holds only the newest WS samples (time, x, y, z in mg)."""
+    """Holds only the newest WS samples on a 100 ms grid: (time, x, y, z in mg, real, label).
+    Lost packets become filled samples; a hole longer than max_gap_s empties the buffer."""
 
-    def __init__(self, ws):
+    def __init__(self, ws, period_s, max_gap_s, fill_mg):
         self.buf = deque(maxlen=ws)
+        self.ws, self.period, self.fill = ws, period_s, fill_mg
+        self.max_hole = int(round(max_gap_s / period_s))
+        self.last_t = None
         self.count = 0
+        self.resets = 0
         self.lock = threading.Lock()
         self.finished = False
 
     def add(self, t, x, y, z, label=None):
         with self.lock:
-            self.buf.append((t, x, y, z, label))
+            if self.last_t is not None:
+                lost = max(1, round((t - self.last_t) / self.period)) - 1
+                if lost > self.max_hole:            # too long to fill: start again
+                    self.buf.clear()
+                    self.resets += 1
+                else:
+                    for k in range(1, min(lost, self.ws) + 1):
+                        self.buf.append((self.last_t + k * self.period, *self.fill, 0.0, label))
+            self.buf.append((t, x, y, z, 1.0, label))
+            self.last_t = t
             self.count += 1
 
     def snapshot(self):
@@ -174,7 +194,7 @@ def main():
     args = ap.parse_args()
 
     model = NumpyModel(args.model)
-    buffer = SampleBuffer(model.ws)
+    buffer = SampleBuffer(model.ws, model.period_s, model.max_gap_s, model.fill_mg)
     print(f"Model {model.name}: {model.arch.upper()}, window of {model.ws} samples. Ctrl+C to stop.")
 
     if args.pipe:
@@ -190,7 +210,7 @@ def main():
         target, targs = replay_source, (args.replay, args.speed, buffer)
     threading.Thread(target=target, args=targs, daemon=True).start()
 
-    last_count, skipped_gaps = -1, 0
+    last_count = -1
     try:
         while True:
             count, snap = buffer.snapshot()
@@ -200,18 +220,18 @@ def main():
                 time.sleep(0.01)
                 continue
             last_count = count
-            arr = np.array([s[:4] for s in snap], np.float64)
-            if np.any(np.diff(arr[:, 0]) > model.max_gap_s):  # lost packets inside the window
-                skipped_gaps += 1
-                continue
-            proba = model.predict_proba((arr[None, :, 1:] / model.scale_mg).astype(np.float32))[0]
+            arr = np.array([s[:5] for s in snap], np.float64)     # time, x, y, z, real
+            x = np.concatenate([arr[:, 1:4] / model.scale_mg, arr[:, 4:5]], 1)
+            proba = model.predict_proba(x[None].astype(np.float32))[0]
             k = int(proba.argmax())
             stamp = time.strftime("%H:%M:%S", time.localtime(arr[-1, 0] if args.pipe else time.time()))
-            truth = f"   [recorded: {snap[-1][4]}]" if snap[-1][4] else ""
-            print(f"{stamp}  {model.labels[k]:8s} ({proba[k] * 100:3.0f} %){truth}", flush=True)
+            truth = f"   [recorded: {snap[-1][5]}]" if snap[-1][5] else ""
+            filled = int((arr[:, 4] == 0).sum())
+            print(f"{stamp}  {model.labels[k]:8s} ({proba[k] * 100:3.0f} %)  filled {filled:2d}/{model.ws}{truth}",
+                  flush=True)
     except KeyboardInterrupt:
         pass
-    print(f"Stopped. Windows skipped because of lost packets: {skipped_gaps}")
+    print(f"Stopped. Times the buffer restarted after a hole over {model.max_gap_s:g} s: {buffer.resets}")
 
 
 if __name__ == "__main__":

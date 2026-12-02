@@ -58,7 +58,7 @@ def time_per_window_ms(model, ws, reps=300):
     """Average time to classify ONE window on the CPU with one thread (like a live demo)."""
     threads = torch.get_num_threads()
     torch.set_num_threads(1)
-    x = torch.zeros(1, ws, 3)
+    x = torch.zeros(1, ws, C.N_INPUTS)
     for _ in range(20):
         model(x)
     t0 = time.perf_counter()
@@ -161,10 +161,14 @@ def misclassified_figure(test, proba, path, n_max=8, seed=C.SEED):
     rows = int(np.ceil(len(pick) / cols))
     fig, axes = plt.subplots(rows, cols, figsize=(11, 2.6 * rows), squeeze=False)
     for ax, i in zip(axes.flat, pick):
-        win = test["X"][i] * C.SCALE_MG
-        t = test["times"][i]                       # real time of each received packet
-        for a in range(3):
-            ax.plot(t, win[:, a], lw=1.5, marker="o", ms=3, color=AXIS_COLORS[a], label="XYZ"[a])
+        win = test["X"][i, :, :3] * C.SCALE_MG
+        real = test["X"][i, :, 3] > 0.5
+        t = test["times"][i]                       # time of each 100 ms sample
+        for a in range(3):                         # line through the real packets; filled ones hollow
+            ax.plot(t[real], win[real, a], lw=1.5, marker="o", ms=3, color=AXIS_COLORS[a], label="XYZ"[a])
+            ax.plot(t[~real], win[~real, a], ls="none", marker="o", ms=3, mfc="none", color=AXIS_COLORS[a])
+        ax.text(0.99, 0.02, f"{(~real).sum()} of {len(real)} filled", transform=ax.transAxes,
+                ha="right", va="bottom", fontsize=8, color=TEXT2)
         ax.set_title(f"real: {C.LABELS[test['y'][i]]}  →  predicted: {C.LABELS[pred[i]]} "
                      f"({proba[i, pred[i]] * 100:.0f} %)", fontsize=9, loc="left")
         ax.set_ylabel("mg")
@@ -183,7 +187,7 @@ def misclassified_figure(test, proba, path, n_max=8, seed=C.SEED):
 N_ROTATIONS = 48
 
 
-def robustness(model, test):
+def robustness(model, test, fill_g):
     """Accuracy and per-class recall on the test set turned into other orientations:
     row 0 = original, then the 48 axis variants, then N_ROTATIONS random 3D rotations."""
     gen = torch.Generator().manual_seed(C.SEED)
@@ -191,7 +195,7 @@ def robustness(model, test):
            [("random", m) for m in random_rotations(N_ROTATIONS, generator=gen).numpy()]
     rows = []
     for k, (kind, m) in enumerate(mats):
-        pred = predict(model, rotate_windows(test["X"], m)).argmax(1)
+        pred = predict(model, rotate_windows(test["X"], m, fill_g)).argmax(1)
         row = {"variant": k, "kind": kind, "accuracy": accuracy_score(test["y"], pred)}
         for c, lab in enumerate(C.LABELS):
             sel = test["y"] == c
@@ -208,7 +212,7 @@ def best_report(ckpt, val_score, test, proba, out_dir):
     confusion_figure(y, pred, out_dir / "confusion_matrix.png")
     curves_figure(ckpt, out_dir / "training_curves.png")
     n_wrong = misclassified_figure(test, proba, out_dir / "misclassified.png")
-    rob = robustness(model, test)
+    rob = robustness(model, test, np.asarray(ckpt["fill_mg"]) / C.SCALE_MG)
     rob.to_csv(out_dir / "robustness.csv", index=False)
 
     cm = confusion_matrix(y, pred, labels=range(len(C.LABELS)))

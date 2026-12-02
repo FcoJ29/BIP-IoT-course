@@ -1,1 +1,1 @@
-mlp_h32_ws5
+gru_h32_ws60
