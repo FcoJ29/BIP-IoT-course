@@ -1,12 +1,12 @@
 # BLE Activity Recognition — ML workflow
 
-Mini-project 3 of the BIP IoT course. A Blue Charm BC021 beacon broadcasts its acceleration over Bluetooth Low Energy; we sniff those packets with an Ubertooth One and train a small neural network that recognizes five activities:
+Mini-project 3 of the BIP IoT course. A Blue Charm BC021 beacon broadcasts its acceleration over Bluetooth Low Energy; we sniff those packets with an Ubertooth One and train a small neural network that recognizes four activities:
 
-**`static` · `shaken` · `walking` · `throwing` · `rotating`**
+**`static` · `walking` · `throwing` · `rotating`**
 
 This repository covers the machine-learning part: from the dataset CSV to trained models, test results and (optionally) a live demo. How the data is captured and decoded is described in the Team Guide PDF in this folder.
 
-> **Status:** the scripts follow `PLAN.md` (which also explains the reason behind every decision). They run on the two recordings in `data/`. `throwing` and `shaken` lost many packets and will be recorded again (see `PLAN.md`, section 2).
+> **Status:** the scripts follow `PLAN.md` (which also explains the reason behind every decision). They run on the two recordings in `data/`. `throwing` lost many packets (see `PLAN.md`, section 2). The first recording also contains `shaken` and `tapped`, two classes we removed; their rows are dropped when loading.
 
 ## The workflow in one picture
 
@@ -20,7 +20,7 @@ You do not need an ML background to follow the project. These are the concepts u
 
 ### Samples and windows
 
-The beacon sends one reading (X, Y, Z) every 100 ms. One reading alone says almost nothing: a beacon being shaken and a beacon lying still can show the same values at one instant. What distinguishes the activities is how the values **change over time**. So the model always receives a **window**: a short run of consecutive readings.
+The beacon sends one reading (X, Y, Z) every 100 ms. One reading alone says almost nothing: a beacon being carried and a beacon lying still can show the same values at one instant. What distinguishes the activities is how the values **change over time**. So the model always receives a **window**: a short run of consecutive readings.
 
 The window size (WS) is something we choose, and we try four options:
 
@@ -59,7 +59,7 @@ The data of each activity is divided into three parts, in time order:
 
 The test set must stay unseen until the end. If we made any decision by looking at it, the final score would no longer be honest.
 
-The cut is done **per activity** (so each set has all five activities in the same proportion) and **before** creating the windows (otherwise overlapping, nearly identical windows would land in both training and test and the score would be inflated).
+The cut is done **per activity** (so each set has all four activities in the same proportion) and **before** creating the windows (otherwise overlapping, nearly identical windows would land in both training and test and the score would be inflated).
 
 ### Data augmentation
 
@@ -67,8 +67,8 @@ Imagine the beacon lying still on the desk: gravity shows up as about 1000 mg on
 
 Instead we **create them from the data we have**: we reorder the three axes (6 ways) and flip their signs (8 ways), giving 48 orientations of the same recording, and then turn it by a random 3D rotation, so tilted positions are covered too. The size of the acceleration is untouched, only its direction changes. This is called **data augmentation**.
 
-- All five classes get these orientation changes: in every activity the beacon can be held in any position. (Without the random rotation, a still beacon resting tilted was mistaken for `walking`, because walking was the only activity recorded tilted.)
-- `static`, `shaken` and `rotating` can also be **played backwards** (last reading first): a still, shaken or rotated beacon looks the same in reverse. `walking` and `throwing` cannot: a step or a throw played backwards is not a real step or throw (for example, the sudden stop when the beacon is caught would come before it is thrown).
+- All classes get these orientation changes: in every activity the beacon can be held in any position. (Without the random rotation, a still beacon resting tilted was mistaken for `walking`, because walking was the only activity recorded tilted.)
+- `static` and `rotating` can also be **played backwards** (last reading first): a still or rotated beacon looks the same in reverse. `walking` and `throwing` cannot: a step or a throw played backwards is not a real step or throw (for example, the sudden stop when the beacon is caught would come before it is thrown).
 - Only real readings are turned; filled readings keep the fill value.
 - It is applied to the training set, on the fly. The validation set is also checked in 8 fixed random orientations, so that the model chosen is not just the one that happens to suit the way the beacon was held while recording. The test set is used as recorded.
 
@@ -98,8 +98,8 @@ Early stopping watches the validation error (on the rotated validation set) afte
 | **Precision** (per class) | When the model says "throwing", how often is it right? |
 | **Recall** (per class) | Out of all real "throwing" windows, how many did it find? |
 | **F1** (per class) | A single number combining precision and recall |
-| **Macro F1** | The average F1 over the five classes. Our main number for comparing models on the test set. |
-| **Confusion matrix** | A 5 × 5 table: rows are the real activity, columns are what the model answered. The diagonal holds the correct answers; everything off the diagonal shows which activity is mistaken for which. |
+| **Macro F1** | The average F1 over the four classes. Our main number for comparing models on the test set. |
+| **Confusion matrix** | A 4 × 4 table: rows are the real activity, columns are what the model answered. The diagonal holds the correct answers; everything off the diagonal shows which activity is mistaken for which. |
 
 ## Requirements
 
@@ -122,7 +122,7 @@ Early stopping watches the validation error (on the rotated validation set) afte
 - **Drops corrupted packets.** Radio packets are sometimes damaged in the air. Every BLE packet ends with a checksum (CRC); packets whose checksum is wrong are thrown away. In the first recording this removed 4.5 % of the packets, including impossible readings such as 32 767 mg.
 - **Gives each packet a precise time.** `systime` in the log only counts whole seconds; the script adds up the `delta_t` of each packet (time since the previous one, in ms) to get times to the millisecond.
 
-The first recording calls throwing `jumping`; `src/config.py` renames it when loading (`LABEL_ALIASES`). It also contains `tapped`, a class we removed (taps are too short for our sampling rate); those rows are dropped when loading (`DROP_LABELS`).
+The first recording calls throwing `jumping`; `src/config.py` renames it when loading (`LABEL_ALIASES`). It also contains `tapped` and `shaken`, two classes we removed (taps are too short for our sampling rate; `shaken` lost most of its packets and was constantly confused with `walking`); those rows are dropped when loading (`DROP_LABELS`).
 
 ## How to run it
 
@@ -152,12 +152,13 @@ python src/evaluate.py
 | `results/comparison.png` | Bar chart comparing the 16 models |
 | `results/models/` | The trained weights of each model, with its training curves |
 | `results/best/confusion_matrix.png` | Confusion matrix of the best model (counts and percentages) |
+| `results/best/architecture.png` | Scheme of the best model (layers, sizes, parameters), ready for slides |
 | `results/best/training_curves.png` | Training and validation loss per epoch, with the stopping point |
 | `results/best/classification_report.txt` | Precision, recall and F1 per class, confusion matrix and the rotation test |
 | `results/best/misclassified.png` | Examples of windows the model got wrong |
 | `results/best/robustness.csv` | Accuracy of the best model on the test set turned into the 48 axis orientations and 48 random rotations |
 
-The best model is the one with the highest **validation score**: the average over the five classes of log(F1 + 0.2), using each class's F1 on the **validation** set in its 8 random orientations. The logarithm makes a class with F1 near 0 cost much more than a nearly perfect class gains, so the winner is the model that recognizes all five activities best, not the one that is perfect on a few. A class with no validation windows (for example `throwing` with a long window) counts as F1 = 0. Ties go to the smaller model. Its test results are then reported.
+The best model is the one with the highest **validation score**: the average over the four classes of log(F1 + 0.2), using each class's F1 on the **validation** set in its 8 random orientations. The logarithm makes a class with F1 near 0 cost much more than a nearly perfect class gains, so the winner is the model that recognizes all four activities best, not the one that is perfect on a few. A class with no validation windows (for example `throwing` with a long window) counts as F1 = 0. Ties go to the smaller model. Its test results are then reported.
 
 ### How to read the results
 
@@ -221,8 +222,8 @@ python realtime/realtime_inference.py --replay data/dataset_clean.csv --speed 5
 Example output (`filled` = how many of the readings in the window were missing packets):
 
 ```
-12:03:41  shaken   (97 %)  filled 31/60
-12:03:42  shaken   (97 %)  filled 30/60
+12:03:41  walking  (91 %)  filled 25/60
+12:03:42  walking  (93 %)  filled 24/60
 12:03:44  static   (97 %)  filled 12/60
 ```
 

@@ -1,6 +1,6 @@
 """The two kinds of network compared in this project (Step 4).
 
-Both take a window of shape [batch, WS, 4] (X, Y, Z, real/filled) and return 5 scores (one per class).
+Both take a window of shape [batch, WS, 4] (X, Y, Z, real/filled) and return one score per class.
 """
 import torch
 import torch.nn as nn
@@ -9,7 +9,7 @@ import config as C
 
 
 class MLP(nn.Module):
-    """Flattens the window into WS*4 numbers -> hidden layer (ReLU) -> 5 outputs."""
+    """Flattens the window into WS*4 numbers -> hidden layer (ReLU) -> one output per class."""
 
     def __init__(self, ws: int, hidden: int, n_classes: int = len(C.LABELS)):
         super().__init__()
@@ -25,7 +25,7 @@ class MLP(nn.Module):
 
 
 class GRUNet(nn.Module):
-    """Reads the window one sample at a time; its final memory -> 5 outputs."""
+    """Reads the window one sample at a time; its final memory -> one output per class."""
 
     def __init__(self, hidden: int, n_classes: int = len(C.LABELS)):
         super().__init__()
