@@ -62,13 +62,20 @@ Deliverables: a table comparing 16 trained models on the test set, a detailed an
 - Longer windows and GRUs win clearly: test macro F1 0.61–0.76 at WS = 5, up to 0.93 at WS = 15, 0.94 at WS = 30 and 0.97 at WS = 60. GRUs beat MLPs of the same window size by 0.05–0.15.
 - The packet-loss shortcut for `throwing` (section above) is still possible, since its windows are still mostly filled.
 
+**Final decision: split 30 / 20 / 20 / 30** (all 16 models retrained):
+
+- With 60 / 20 / 20, test was always the last part of each activity, and the network never trained on it; `walking` got faster and stronger towards the end, so validation could not predict test. **Decision:** every activity is now cut into training 30 %, validation 20 %, test 20 %, training 30 % (Step 1). The network learns from the beginning and the end of each activity.
+- Validation now predicts test much better: their macro F1 differ by 0.02 on average, against 0.05 before. Mean test macro F1 over the 16 models rose from 0.83 to 0.90; every model improved or stayed equal, the MLPs most.
+- Best model: GRU with 64 nodes and WS = 15 (13,700 parameters; validation score 0.155, practically tied with the 64-node GRU at WS = 30, 0.153). Test accuracy 0.95, macro F1 0.95; F1 per class `static` 0.96, `walking` 0.92, `throwing` 0.96, `rotating` 0.97. On rotated copies of the test set its accuracy stays at 0.96 on average. The WS = 60 models reach 0.97–0.99 on test but score slightly lower on validation.
+- The two test sets are not the same exam: the new one sits between two training blocks, which is easier than testing on the last minutes. The old 60 / 20 / 20 results (best test macro F1 0.97, mean 0.83) are the more pessimistic estimate for a completely new recording.
+
 ## 3. Pipeline overview
 
 ```
 raw log + labels.csv ──► parse_raw.py (valid packets only) ──► dataset_clean.csv
     │
     ▼
-[0] Inspect ──► [1] Trim transitions, split 60/20/20 per label ──► [2] 100 ms grid, fill lost packets, cut into windows (WS = 5, 15, 30, 60)
+[0] Inspect ──► [1] Trim transitions, split 30/20/20/30 per label ──► [2] 100 ms grid, fill lost packets, cut into windows (WS = 5, 15, 30, 60)
                                                         │
                                                         ▼
                                   [3] Augment (training set; 48 orientations + random rotation, time reversal where valid)
@@ -94,7 +101,7 @@ raw log + labels.csv ──► parse_raw.py (valid packets only) ──► datas
 
 **Done when:** we know the column names, the label names, and the data looks like the activities.
 
-### Step 1 — Trim the transitions, then split 60 / 20 / 20 by label
+### Step 1 — Trim the transitions, then split 30 / 20 / 20 / 30 by label
 
 **1a. Trim.** Between two activities someone picks the beacon up and puts it in its new position. During those seconds the label says one thing and the beacon does another. So, for every segment, we discard:
 
@@ -111,23 +118,25 @@ discarded:             ▓▓ ▓▓         ▓▓ ▓▓          ▓▓ ▓�
 
 The cut uses the timestamps, not a fixed number of rows, so lost packets do not shorten it. The number of samples removed per label is printed.
 
-**1b. Split.** For **each label separately**, the remaining samples are kept in time order and cut into three consecutive blocks:
+**1b. Split.** For **each label separately**, the remaining samples are kept in time order and cut into four consecutive blocks, with training at both ends:
 
 ```
-static:   |──────── train 60% ────────|── val 20% ──|── test 20% ──|
+static:   |── train 30% ──|── val 20% ──|── test 20% ──|── train 30% ──|
 walking:  ...
 throwing: ...
 rotating: ...
 ```
 
-If a label was recorded in several segments, the same cut is made inside each segment.
+If a label was recorded in several segments, the same cut is made inside each segment. The blocks are set by `SPLIT_PLAN` in `src/config.py`.
+
+*Why training at both ends:* an activity changes while it is recorded (the walking got faster and stronger towards the end). With training only at the start, validation and test held situations the network had never seen, and validation was a poor guide for choosing the best model (section 2). With training at both ends, the network sees the whole range, and validation and test sit in the middle.
 
 Two rules:
 
 1. **Split first, cut windows afterwards.** Windows overlap each other. If we shuffled windows randomly, almost identical windows would end up in both training and test, and the test accuracy would be falsely high.
-2. **No window crosses a block boundary or a trimmed gap.**
+2. **No window crosses a block boundary or a trimmed gap.** The two training blocks of an activity are kept apart, so no window joins them across the validation and test minutes.
 
-*Known limitation:* training and test data still come from the same recording sessions, so the result is somewhat more optimistic than testing on a completely new session (which is what the Team Guide suggests). This goes in the report's limitations section.
+*Known limitation:* training and test data still come from the same recording sessions, and test is now surrounded by training data, so windows at its edges are only seconds away from training windows. Dropping a few seconds at each boundary would make the score more conservative. The result is therefore somewhat more optimistic than testing on a completely new session (which is what the Team Guide suggests). This goes in the report's limitations section.
 
 ### Step 2 — Cut into windows
 
@@ -269,7 +278,7 @@ data/                        raw recording (compressed), labels.csv, the team's 
 src/
   parse_raw.py               raw log -> dataset_clean.csv (CRC check, precise time)
   config.py                  all settings in one place (WS values, sizes, paths, seed)
-  data.py                    load CSV, trim transitions, split 60/20/20, 100 ms grid with
+  data.py                    load CSV, trim transitions, split 30/20/20/30, 100 ms grid with
                              filled lost packets, build windows
                              (run on its own, it does the Step 0 inspection)
   augment.py                 orientations, random rotations, time reversal; rotated validation

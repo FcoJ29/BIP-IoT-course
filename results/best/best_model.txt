@@ -1,1 +1,1 @@
-gru_h32_ws60
+gru_h64_ws15

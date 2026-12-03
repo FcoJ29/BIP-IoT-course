@@ -1,9 +1,10 @@
 {
   "fill_mg": [
-    19.0,
-    281.0,
-    171.5
+    18.0,
+    283.0,
+    17.0
   ],
-  "n_train_packets": 6584,
+  "n_train_packets": 6583,
+  "split_plan": "[('train', 0.3), ('val', 0.2), ('test', 0.2), ('train', 0.3)]",
   "note": "median X, Y, Z (mg) of the training packets"
 }

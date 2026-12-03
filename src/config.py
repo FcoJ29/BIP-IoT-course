@@ -48,7 +48,10 @@ SAMPLE_PERIOD_S = 0.1  # the beacon advertises every 100 ms
 # Trimming and split (Step 1)
 # ----------------------------------------------------------------------------
 TRIM_S = 10.0                  # seconds removed on each side of every change of label
-SPLIT_FRACTIONS = (0.6, 0.2, 0.2)   # train, validation, test (in time order)
+# What is left of every segment is cut, in time order, into these consecutive blocks.
+# Training at both ends puts validation and test in the middle of each activity, so the
+# network also learns from the end of each recording (where e.g. walking got faster).
+SPLIT_PLAN = [("train", 0.3), ("val", 0.2), ("test", 0.2), ("train", 0.3)]
 SPLITS = ("train", "val", "test")
 
 # ----------------------------------------------------------------------------

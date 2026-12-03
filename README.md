@@ -11,7 +11,7 @@ This repository covers the machine-learning part: from the dataset CSV to traine
 ## The workflow in one picture
 
 ```
-raw sniffer log ─► dataset (valid packets only) ─► trim transitions ─► split 60/20/20 ─► windows ─► augmentation ─► train 16 models ─► test ─► best model report ─► (optional) live demo
+raw sniffer log ─► dataset (valid packets only) ─► trim transitions ─► split 30/20/20/30 ─► windows ─► augmentation ─► train 16 models ─► test ─► best model report ─► (optional) live demo
 ```
 
 ## The ideas you need, in plain words
@@ -49,15 +49,17 @@ The activities are recorded one after another, and the beacon is moved by hand f
 
 ### Training, validation and test sets
 
-The data of each activity is divided into three parts, in time order:
+The data of each activity is divided into four consecutive blocks, in time order: training 30 %, validation 20 %, test 20 %, training 30 %.
 
 | Set | Share | Used for | Analogy |
 |---|---|---|---|
-| Training | 60 % | The network learns from it | Exercises with solutions |
+| Training | 30 % at the start + 30 % at the end | The network learns from it | Exercises with solutions |
 | Validation | 20 % | Deciding when to stop training and which model is best (seen in 8 random orientations, see below) | Mock exam |
 | Test | 20 % | Final score, used once at the end | Real exam |
 
 The test set must stay unseen until the end. If we made any decision by looking at it, the final score would no longer be honest.
+
+Training sits at both ends because an activity changes while it is recorded (for example, the walking got faster towards the end). This way the network learns from the whole activity, and the validation set, in the middle, is a fair guide for choosing the best model.
 
 The cut is done **per activity** (so each set has all four activities in the same proportion) and **before** creating the windows (otherwise overlapping, nearly identical windows would land in both training and test and the score would be inflated).
 
