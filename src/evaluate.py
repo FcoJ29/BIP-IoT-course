@@ -4,11 +4,11 @@
 
 Outputs:
   results/summary.csv, results/comparison.png       (all models, Step 5)
-  results/best/...                                  (best model, Step 6)
+  results/best/...                                  (best model, Step 6, incl. architecture.png)
 
 The best model is the one with the highest selection score on the VALIDATION set,
 seen in VAL_ROTATIONS fixed random orientations (as for early stopping):
-the mean over the 5 classes of log(F1 + 0.2), where a class with no validation
+the mean over the classes of log(F1 + 0.2), where a class with no validation
 windows counts as F1 = 0 (see config.SELECTION_OFFSET). Ties: fewer parameters.
 The test set is only used to report its scores.
 """
@@ -30,6 +30,7 @@ from sklearn.metrics import (accuracy_score, classification_report, confusion_ma
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as C  # noqa: E402
+from architecture import draw as draw_architecture  # noqa: E402
 from augment import all_48, random_rotations, rotate_windows, rotated_validation  # noqa: E402
 from data import AXIS_COLORS, f1_per_class, macro_f1, make_windows, prepare, selection_score  # noqa: E402
 from models import build_model  # noqa: E402
@@ -47,7 +48,7 @@ def load_model(ckpt):
 
 @torch.no_grad()
 def predict(model, X, batch=4096):
-    """Class probabilities for windows X [N, WS, 3] (numpy) -> [N, 5]."""
+    """Class probabilities for windows X [N, WS, 4] (numpy) -> [N, classes]."""
     out = []
     for i in range(0, len(X), batch):
         out.append(torch.softmax(model(torch.tensor(X[i:i + batch])), 1).numpy())
@@ -205,13 +206,14 @@ def robustness(model, test, fill_g):
     return pd.DataFrame(rows)
 
 
-def best_report(ckpt, val_score, test, proba, out_dir):
+def best_report(ckpt, val_score, test, proba, out_dir, metrics=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     model = load_model(ckpt)
     y, pred = test["y"], proba.argmax(1)
 
     confusion_figure(y, pred, out_dir / "confusion_matrix.png")
     curves_figure(ckpt, out_dir / "training_curves.png")
+    draw_architecture(ckpt, out_dir / "architecture.png", metrics)
     n_wrong = misclassified_figure(test, proba, out_dir / "misclassified.png")
     rob = robustness(model, test, np.asarray(ckpt["fill_mg"]) / C.SCALE_MG)
     rob.to_csv(out_dir / "robustness.csv", index=False)
@@ -222,7 +224,7 @@ def best_report(ckpt, val_score, test, proba, out_dir):
     lines = [
         f"Best model: {ckpt['name']}  (architecture {ckpt['arch'].upper()}, {ckpt['hidden']} hidden nodes, "
         f"window {ckpt['ws']} samples = {ckpt['ws'] * C.SAMPLE_PERIOD_S:.1f} s)",
-        f"Chosen by: validation score = mean over the 5 classes of log(F1 + {C.SELECTION_OFFSET:g}) = "
+        f"Chosen by: validation score = mean over the {len(C.LABELS)} classes of log(F1 + {C.SELECTION_OFFSET:g}) = "
         f"{val_score:.3f} (a class with no validation windows counts as F1 = 0;\n"
         f"  validation seen in {C.VAL_ROTATIONS} random orientations, as for early stopping)",
         f"Parameters: {ckpt['n_params']}",
@@ -315,7 +317,8 @@ def main():
 
     best = next(c for c in ckpts if c["name"] == best_name)
     best_score = summary.loc[summary.name == best_name, "val_score"].iloc[0]
-    best_report(best, best_score, windows[best["ws"]]["test"], probas[best_name], C.BEST_DIR)
+    best_report(best, best_score, windows[best["ws"]]["test"], probas[best_name], C.BEST_DIR,
+                summary.set_index("name").loc[best_name])
     (C.BEST_DIR / "best_model.txt").write_text(best_name + "\n")
     print(f"\nBest-model figures saved in {C.BEST_DIR}")
 

@@ -234,7 +234,7 @@ def macro_f1(y_true, y_pred) -> float:
 
 
 def f1_per_class(y_true, y_pred) -> np.ndarray:
-    """F1 of each of the 5 classes; NaN for a class with no windows in this set."""
+    """F1 of each class; NaN for a class with no windows in this set."""
     from sklearn.metrics import f1_score
     f1 = f1_score(y_true, y_pred, labels=range(len(C.LABELS)), average=None, zero_division=0)
     present = np.isin(np.arange(len(C.LABELS)), np.unique(y_true))
@@ -242,7 +242,7 @@ def f1_per_class(y_true, y_pred) -> np.ndarray:
 
 
 def selection_score(f1: np.ndarray) -> float:
-    """Score used to choose the best model: mean over all 5 classes of log(F1 + offset).
+    """Score used to choose the best model: mean over all classes of log(F1 + offset).
     A missing class (NaN) counts as F1 = 0, so it adds log(offset) instead of being skipped."""
     return float(np.mean(np.log(np.nan_to_num(f1, nan=0.0) + C.SELECTION_OFFSET)))
 

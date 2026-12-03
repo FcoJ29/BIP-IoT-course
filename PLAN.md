@@ -7,17 +7,16 @@ It says **what** we will build, **in which order**, and **why** each decision wa
 ## 1. Goal
 
 A BLE beacon broadcasts its acceleration (X, Y, Z, in mg) about every 100 ms.
-From a short sequence of those readings, a small neural network must say which of five things is happening:
+From a short sequence of those readings, a small neural network must say which of four things is happening:
 
 | Class | Meaning |
 |---|---|
 | `static` | The beacon is still, resting on any of its faces |
-| `shaken` | The beacon is shaken continuously in the hand |
 | `walking` | Someone walks while carrying the beacon |
 | `throwing` | The beacon is thrown in the air and caught again, at a steady rhythm (each throw lasts a little over half a second) |
 | `rotating` | The beacon is rotated in the hand |
 
-> These classes replace the ones in the Team Guide (*flat, tilted, shaken, tapped*). `tapped` was part of our first plan but was removed after the first recording: at our sampling rate most taps are not captured, so a tapped beacon looks like a still one (see section 2).
+> These classes replace the ones in the Team Guide (*flat, tilted, shaken, tapped*). `tapped` was part of our first plan but was removed after the first recording: at our sampling rate most taps are not captured, so a tapped beacon looks like a still one (see section 2). `shaken` was removed at the end: it lost most of its packets and was constantly confused with `walking` (section 2).
 
 Deliverables: a table comparing 16 trained models on the test set, a detailed analysis of the best one (including its confusion matrix), and — optionally — a script that recognizes the activity live.
 
@@ -56,6 +55,13 @@ Deliverables: a table comparing 16 trained models on the test set, a detailed an
 - With both changes the best model is the GRU with 64 nodes and WS = 60: test accuracy 0.66, macro F1 0.66, F1 per class `static` 0.90, `shaken` 0.30, `walking` 0.13, `throwing` 0.95, `rotating` 1.00; mean accuracy 0.70 on rotated copies of the test set. The four WS = 60 models score within 0.03 of each other on validation, which is a tie. On test, the MLP with 64 nodes is clearly more balanced (F1 0.82 / 0.53 / 0.53 / 0.87 / 1.00).
 - `shaken` and `walking` are the weak pair: validation does not predict their test results (for the chosen model, `walking` F1 is 0.73 on validation and 0.13 on test), because both activities change over the recording and test is the last part. A second recording session of each activity, or validation and test taken from several places in the recording, would make the choice more reliable.
 
+**Final decision: `shaken` removed** (all 16 models retrained with 4 classes):
+
+- `shaken` lost about 76 % of its packets and was confused with `walking` in both directions by every model. It is removed; its rows are dropped when loading (`DROP_LABELS`). The fill value is recomputed without it (19, 281, 171.5 mg).
+- Best model: GRU with 32 nodes and WS = 60 (3,780 parameters; validation score 0.175, tied with the 64-node GRU, so the smaller one wins). Test accuracy 0.97, macro F1 0.97; F1 per class `static` 0.96, `walking` 0.94, `throwing` 0.98, `rotating` 1.00. Its only errors: 68 `static` and 33 `throwing` windows called `walking`. On rotated copies of the test set its accuracy stays at 0.97 on average (lowest 0.93).
+- Longer windows and GRUs win clearly: test macro F1 0.61–0.76 at WS = 5, up to 0.93 at WS = 15, 0.94 at WS = 30 and 0.97 at WS = 60. GRUs beat MLPs of the same window size by 0.05–0.15.
+- The packet-loss shortcut for `throwing` (section above) is still possible, since its windows are still mostly filled.
+
 ## 3. Pipeline overview
 
 ```
@@ -82,7 +88,7 @@ raw log + labels.csv ──► parse_raw.py (valid packets only) ──► datas
 ### Step 0 — Inspect the dataset
 
 - Load the CSV, print the number of samples per label and per session.
-- Plot X/Y/Z over time for each label. `static` must look like three flat lines; `shaken` must oscillate.
+- Plot X/Y/Z over time for each label. `static` must look like three flat lines; `rotating` must swing slowly between the axes.
 - List the recording as a sequence of **segments** (a segment = an uninterrupted run of one label), with the start time, end time and duration of each.
 - Check the time between consecutive samples. The Ubertooth sometimes misses packets, so some gaps will be longer than 100 ms. We record how often that happens.
 
@@ -98,8 +104,8 @@ raw log + labels.csv ──► parse_raw.py (valid packets only) ──► datas
 with two exceptions: the beginning of the very first segment of the recording and the end of the very last one are kept, because no hand-over happens there.
 
 ```
-recording:  |── static ──|── shaken ──|── walking ──|── throwing ──|─ rotating ─|
-discarded:             ▓▓ ▓▓        ▓▓ ▓▓        ▓▓ ▓▓         ▓▓ ▓▓
+recording:  |── static ──|── walking ──|── throwing ──|─ rotating ─|
+discarded:             ▓▓ ▓▓         ▓▓ ▓▓          ▓▓ ▓▓
                        (10 s on each side of every change of label)
 ```
 
@@ -109,7 +115,6 @@ The cut uses the timestamps, not a fixed number of rows, so lost packets do not 
 
 ```
 static:   |──────── train 60% ────────|── val 20% ──|── test 20% ──|
-shaken:   |──────── train 60% ────────|── val 20% ──|── test 20% ──|
 walking:  ...
 throwing: ...
 rotating: ...
@@ -153,14 +158,13 @@ A model does not classify one sample; it classifies a **window** of `WS` consecu
 - **Permuting axes:** reorder (X, Y, Z), e.g. → (Z, X, Y). 6 possible orders.
 - **Inverting axes:** multiply one or more axes by −1. 8 possible sign combinations.
 - **Random 3D rotation:** turn the window by a random angle around a random axis. The 48 swaps and sign flips only give positions with gravity along one axis; the random rotation also covers tilted positions, like a beacon leaning against something or held at an angle.
-- **Reversing time:** play the window backwards (last sample first). A beacon shaken or rotated backwards is still shaken or rotated.
+- **Reversing time:** play the window backwards (last sample first). A still or rotated beacon played backwards is still still or rotated.
 
-The size of the acceleration is never changed, only its direction and the order of the samples. Only real samples are turned; filled samples keep the fill value, exactly as in the live demo. All five classes receive the orientation changes (one of the 48 swaps/flips, then a random rotation), because none of the activities depends on how the beacon is oriented. Time reversal is only used where the activity looks the same backwards:
+The size of the acceleration is never changed, only its direction and the order of the samples. Only real samples are turned; filled samples keep the fill value, exactly as in the live demo. All classes receive the orientation changes (one of the 48 swaps/flips, then a random rotation), because none of the activities depends on how the beacon is oriented. Time reversal is only used where the activity looks the same backwards:
 
 | Class | Orientation (48 swaps/flips + random rotation) | Time reversal | Reason |
 |---|---|---|---|
 | `static` | yes | yes | The beacon can rest in any position; a still beacon looks the same backwards. |
-| `shaken` | yes | yes | It can be held in any orientation; shaking back and forth looks the same backwards. |
 | `walking` | yes | **no** | The beacon can be carried in any orientation. But each step has a sharp impact (heel strike) followed by a smoother phase; backwards, the impact would come at the end, which does not happen. |
 | `throwing` | yes | **no** | The beacon can be held, thrown and caught in any orientation. But a throw is not symmetric in time (push up, free fall, sudden stop when caught); backwards it is not a real throw. |
 | `rotating` | yes | yes | Rotation can start from any orientation and turn around any axis; backwards it is a rotation in the other direction. |
@@ -189,8 +193,8 @@ Every combination of:
 
 → 4 × 2 × 2 = **16 models**.
 
-- **MLP:** the window is flattened into one vector of WS × 4 numbers → hidden layer (32 or 64 nodes, ReLU) → output layer with 5 nodes (one per class). It sees all samples at once and has no built-in notion of time order.
-- **GRU:** a recurrent layer (32 or 64 nodes) reads the window sample by sample (4 numbers each), keeping a memory → its final state goes to an output layer with 5 nodes. It is built for sequences.
+- **MLP:** the window is flattened into one vector of WS × 4 numbers → hidden layer (32 or 64 nodes, ReLU) → output layer with one node per class (4). It sees all samples at once and has no built-in notion of time order.
+- **GRU:** a recurrent layer (32 or 64 nodes) reads the window sample by sample (4 numbers each), keeping a memory → its final state goes to an output layer with one node per class. It is built for sequences.
 
 Training settings (identical for all 16, so the comparison is fair):
 
@@ -221,9 +225,9 @@ Each model is evaluated **once** on the test set, which it has never seen. Repor
 
 **The "best model" is chosen by its score on the validation set, not on the test set.** If we picked the winner by looking at test results, the test set would no longer be an unbiased exam.
 
-**The score that chooses the best model** is the average over the 5 classes of log(F1 + 0.2), with each class's F1 measured on the validation set in its 8 random orientations (Step 3). Ties go to the model with fewer parameters.
+**The score that chooses the best model** is the average over the 4 classes of log(F1 + 0.2), with each class's F1 measured on the validation set in its 8 random orientations (Step 3). Ties go to the model with fewer parameters.
 
-- **Why a logarithm:** it rewards balance. Raising one class from F1 = 0.9 to 1.0 adds little, but a class near F1 = 0 costs a lot. A model that recognizes all five activities reasonably beats one that is perfect on three and useless on two, even if their macro F1 is the same.
+- **Why a logarithm:** it rewards balance. Raising one class from F1 = 0.9 to 1.0 adds little, but a class near F1 = 0 costs a lot. A model that recognizes all four activities reasonably beats one that is perfect on two and useless on two, even if their macro F1 is the same.
 - **Why + 0.2:** log(0) is minus infinity, so without the offset a single class with F1 = 0 would rule a model out completely. With it, F1 = 0 costs log(0.2) ≈ −1.6.
 - **A class with no validation windows counts as F1 = 0**, i.e. log(0.2). Otherwise a window size too long for a class (e.g. `throwing` at WS = 60 before lost packets were filled) would get an easier exam with fewer classes. A model that cannot be checked on an activity cannot be trusted with it live.
 
@@ -237,8 +241,9 @@ The rule is set in `src/config.py` (`SELECTION_OFFSET`, `VAL_ROTATIONS`) and app
 - Per-class precision / recall / F1 table.
 - Training curves, with the early-stopping epoch marked.
 - A few misclassified windows plotted (X/Y/Z), to understand *why* it fails.
+- A scheme of the network (`architecture.png`), drawn from the trained model, for slides.
 - Robustness check: accuracy on the test set turned into the 48 axis orientations and into 48 random 3D rotations (see the risk in Step 3). Since training uses random orientations, the accuracy should barely change.
-- 2–3 sentences of interpretation. We expect `throwing` to do badly with WS = 5: one throw-and-catch lasts a little over half a second (5–6 samples), so a 0.5 s window does not even contain one full throw and can look like a piece of `shaken`. From WS = 15 on, every window holds two or more throws and the rhythm becomes visible.
+- 2–3 sentences of interpretation. We expect `throwing` to do badly with WS = 5: one throw-and-catch lasts a little over half a second (5–6 samples), so a 0.5 s window does not even contain one full throw and can look like a short jolt of `walking`. From WS = 15 on, every window holds two or more throws and the rhythm becomes visible.
 
 ### Step 7 — (Optional) Real-time inference
 
@@ -271,6 +276,7 @@ src/
   models.py                  MLP and GRU definitions
   train.py                   trains the 16 models with early stopping
   evaluate.py                test metrics, summary table, best-model figures
+  architecture.py            scheme of the best model for slides (called by evaluate.py)
   export_weights.py          saves the best model for the real-time script
 realtime/
   requirements.txt           numpy only
@@ -297,7 +303,7 @@ results/                     created by the scripts: models, tables, figures
 | Accuracy close to 100 % | Suspicious. Re-check that no window crosses the train/val/test boundaries. |
 | Model depends on the beacon's orientation | All classes augmented with the 48 orientations plus random 3D rotations; rotated-test check in Step 6. |
 | Lost packets make the real sampling period irregular | Fixed 100 ms grid; lost packets filled with a fixed value and marked as filled; holes over 3.0 s not filled. |
-| The network recognizes an activity by its **packet loss** instead of its movement (in our recordings `throwing` and `shaken` lose far more packets than the rest, and the 4th input shows the network exactly which ones) | Confirmed: the real/filled input alone gives `throwing` an F1 of about 0.65 (section 2). The live demo also loses packets, but how many depends on where the beacon is, not on the activity. Record all activities in the same conditions, close to the Ubertooth, so that losses are similar for all of them. |
+| The network recognizes an activity by its **packet loss** instead of its movement (in our recordings `throwing` loses far more packets than the rest, and the 4th input shows the network exactly which ones) | Confirmed: the real/filled input alone gives `throwing` an F1 of about 0.65 (section 2). The live demo also loses packets, but how many depends on where the beacon is, not on the activity. Record all activities in the same conditions, close to the Ubertooth, so that losses are similar for all of them. |
 | 10 s is not enough to remove a slow hand-over | Check the Step 0 plots around each change of label; the trim length is one setting in `config.py`. |
 | Few windows for WS = 60 (6 s) | Lost packets are filled, so only holes over 3.0 s and the segment ends limit the windows; stride 1 maximizes them. The Step 0 window counts show whether every set has enough. |
-| Validation does not predict test for activities that change during the recording (`shaken`, `walking`) | Record several sessions per activity; treat close validation scores as a tie. |
+| Validation does not predict test for activities that change during the recording (e.g. `walking`) | Record several sessions per activity; treat close validation scores as a tie. |

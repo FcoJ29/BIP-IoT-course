@@ -29,9 +29,9 @@ AXIS_COLS = ["x", "y", "z"]
 LABEL_COL = "label"
 SESSION_COL = "session"
 
-# The five classes. Labels in the CSV are compared in lower case without spaces,
-# so "Static " also matches "static". The order fixes the class numbers 0..4.
-LABELS = ["static", "shaken", "walking", "throwing", "rotating"]
+# The four classes. Labels in the CSV are compared in lower case without spaces,
+# so "Static " also matches "static". The order fixes the class numbers 0..3.
+LABELS = ["static", "walking", "throwing", "rotating"]
 
 # Labels recorded under another name: the first recording calls throwing 'jumping',
 # the second calls rotating 'rolling'.
@@ -39,7 +39,8 @@ LABEL_ALIASES = {"jumping": "throwing", "rolling": "rotating"}
 
 # Labels that exist in older recordings but are no longer used; their rows are dropped.
 # 'tapped' was removed: at our sampling rate most taps are not captured, so it looked like 'static'.
-DROP_LABELS = ["tapped"]
+# 'shaken' was removed: it lost most of its packets and was constantly confused with 'walking'.
+DROP_LABELS = ["tapped", "shaken"]
 
 SAMPLE_PERIOD_S = 0.1  # the beacon advertises every 100 ms
 
@@ -70,7 +71,6 @@ N_INPUTS = 4         # X, Y, Z, real (1) / filled (0)
 # ----------------------------------------------------------------------------
 AUGMENT = {
     "static": "all",
-    "shaken": "all",
     "walking": "all",
     "throwing": "all",
     "rotating": "all",
@@ -86,7 +86,7 @@ VAL_ROTATIONS = 8
 VAL_ROTATION_SEED = 123
 # Time reversal: the window is played backwards (last sample first). Only for
 # activities that look physically the same backwards; walking and throwing do not.
-REVERSIBLE = ["static", "shaken", "rotating"]
+REVERSIBLE = ["static", "rotating"]
 
 # ----------------------------------------------------------------------------
 # Models and training (Step 4)
@@ -100,7 +100,7 @@ MAX_EPOCHS = 200
 PATIENCE = 15        # early stopping: epochs without validation improvement
 SEED = 42
 
-# Choosing the best model (src/evaluate.py): highest mean over the 5 classes of
+# Choosing the best model (src/evaluate.py): highest mean over the classes of
 # log(F1 + SELECTION_OFFSET) on the validation set. A class with no validation windows
 # counts as F1 = 0, i.e. log(SELECTION_OFFSET). The log punishes a class near F1 = 0 much
 # more than it rewards a class going from 0.9 to 1.0, so balanced models win.
