@@ -1,4 +1,4 @@
-"""Load the dataset, trim the transitions, split 60/20/20 and cut windows (Steps 0-2).
+"""Load the dataset, trim the transitions, split (config.SPLIT_PLAN) and cut windows (Steps 0-2).
 
 Run it on its own to inspect the dataset (Step 0):
 
@@ -112,12 +112,12 @@ def add_segments(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def trim_and_split(df: pd.DataFrame, seg: pd.DataFrame) -> pd.DataFrame:
-    """Adds a 'split' column: 'trimmed', 'train', 'val' or 'test'.
+    """Adds a 'split' column ('trimmed', 'train', 'val' or 'test') and a 'block' column
+    (one number per consecutive run of one split inside one segment).
 
     Every segment loses its first and last TRIM_S seconds (except at the start and
-    end of a recording); what is left is cut, in time order, into 60/20/20."""
+    end of a recording); what is left is cut, in time order, following SPLIT_PLAN."""
     df["split"] = "trimmed"
-    f_train, f_val, _ = C.SPLIT_FRACTIONS
     for sid, s in seg.iterrows():
         rows = df.index[df.segment == sid]
         t = df.loc[rows, "t"].to_numpy()
@@ -128,11 +128,12 @@ def trim_and_split(df: pd.DataFrame, seg: pd.DataFrame) -> pd.DataFrame:
             keep &= t <= s.end - C.TRIM_S
         kept = rows[keep]
         n = len(kept)
-        n_train = int(round(f_train * n))
-        n_val = int(round(f_val * n))
-        df.loc[kept[:n_train], "split"] = "train"
-        df.loc[kept[n_train:n_train + n_val], "split"] = "val"
-        df.loc[kept[n_train + n_val:], "split"] = "test"
+        edges = np.round(np.cumsum([0] + [f for _, f in C.SPLIT_PLAN]) / sum(f for _, f in C.SPLIT_PLAN) * n)
+        for (name, _), a, b in zip(C.SPLIT_PLAN, edges[:-1].astype(int), edges[1:].astype(int)):
+            df.loc[kept[a:b], "split"] = name
+    # A block is a run of one split inside one segment: windows never cross blocks
+    new_block = (df.split != df.split.shift()) | (df.segment != df.segment.shift())
+    df["block"] = new_block.cumsum() - 1
     return df
 
 
@@ -154,11 +155,11 @@ def fill_value(df: pd.DataFrame) -> np.ndarray:
     train = df[df.split == "train"]
     if C.FILL_PATH.exists():
         stored = json.loads(C.FILL_PATH.read_text())
-        if stored.get("n_train_packets") == len(train):
+        if stored.get("n_train_packets") == len(train) and stored.get("split_plan") == str(C.SPLIT_PLAN):
             return np.array(stored["fill_mg"], np.float64)
     fill = train[["x", "y", "z"]].median().to_numpy(np.float64)
     C.FILL_PATH.write_text(json.dumps({"fill_mg": fill.round(1).tolist(),
-                                       "n_train_packets": len(train),
+                                       "n_train_packets": len(train), "split_plan": str(C.SPLIT_PLAN),
                                        "note": "median X, Y, Z (mg) of the training packets"}, indent=2) + "\n")
     print(f"[data] fill value for lost packets {fill.round(1)} mg saved to {C.FILL_PATH}")
     return fill.round(1)
@@ -193,7 +194,8 @@ def make_windows(df: pd.DataFrame, ws: int) -> dict:
     for split in C.SPLITS:
         Xs, ys, t0s, segs = [], [], [], []
         part = df[df.split == split]
-        for sid, block in part.groupby("segment", sort=True):
+        for _, block in part.groupby("block", sort=True):
+            sid = block.segment.iloc[0]
             t = block.t.to_numpy()
             values, real, slot = to_grid(t, block[["x", "y", "z"]].to_numpy(np.float64), fill)
             n = len(real)
